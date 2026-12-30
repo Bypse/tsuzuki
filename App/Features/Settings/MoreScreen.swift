@@ -150,7 +150,7 @@ struct LibrarySettingsScreen: View {
             }
             Section {
                 Toggle("Check in the background", isOn: $app.preferences.refreshesInBackground)
-                Toggle("Notify me about new chapters", isOn: Binding(get: { app.preferences.notifiesAboutUpdates }, set: setNotifications))
+                Toggle("Notify me about new chapters", isOn: Binding(get: { app.preferences.notifiesAboutUpdates }, set: { setNotifications($0) }))
                     .disabled(!app.preferences.refreshesInBackground)
             } header: { Text("Updates") } footer: { Text("iOS decides when background checks run, so they can be hours apart.") }
             Section("Downloads") {
