@@ -1,0 +1,111 @@
+import Foundation
+import Testing
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import SourceKit
+
+@Suite struct MangaDexTests {
+    @Test func readsListsWithEmptyTranslations() async throws {
+        let transport = FakeTransport { _, _ in (200, [:], """
+            {"total": 31, "data": [{"id": "m1", "attributes": {"title": {"ja-ro": "Umi"}, "altTitles": [{"en": "The Sea"}], "description": []},
+             "relationships": [{"id": "c", "type": "cover_art", "attributes": {"fileName": "a.png"}}]}]}
+            """) }
+        let page = try await MangaDexSource(transport: transport).browse(.popular, page: 0)
+        #expect(page.items.first?.title == "The Sea")
+        #expect(page.items.first?.cover?.url.absoluteString == "https://uploads.mangadex.org/covers/m1/a.png.512.jpg")
+        #expect(page.hasMore)
+        let url = try #require(await transport.requests.first?.url?.absoluteString.removingPercentEncoding)
+        #expect(url.contains("contentRating[]=safe") && !url.contains("erotica"))
+    }
+
+    @Test func renewsExpiredPageLinks() async throws {
+        let transport = FakeTransport { request, _ in
+            let url = request.url!.absoluteString
+            if url.contains("at-home") { return (200, [:], #"{"baseUrl": "https://new.example", "chapter": {"hash": "h", "data": ["1.png"], "dataSaver": ["1.jpg"]}}"#) }
+            if url.contains("old.example") { return (403, [:], "") }
+            return (200, [:], "image")
+        }
+        let old = ImageRef(url: URL(string: "https://old.example/data/h/1.png")!, chapterID: "c", index: 0)
+        let data = try await MangaDexSource(transport: transport).imageData(old)
+        #expect(String(decoding: data, as: UTF8.self) == "image")
+        #expect(await transport.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+    }
+
+    @Test func reportsOnlyVolunteerServers() {
+        #expect(MangaDexSource.needsReport(URL(string: "https://abc.mangadex.network/x")!))
+        #expect(!MangaDexSource.needsReport(URL(string: "https://uploads.mangadex.org/x")!))
+        #expect(MangaDexSource.needsReport(URL(string: "https://notmangadex.org/x")!))
+    }
+
+    @Test func turnsFiltersIntoQuery() {
+        let filters: [SourceFilter] = [
+            .init(id: "sort", name: "", control: .sort(options: [], index: 0, ascending: false)),
+            .init(id: "tag.genre", name: "", control: .group([
+                .init(id: "t1", name: "", control: .triState(.include)), .init(id: "t2", name: "", control: .triState(.exclude)),
+                .init(id: "t3", name: "", control: .triState(.ignore)),
+            ])),
+        ]
+        let items = MangaDexSource.queryItems(for: filters, hasQuery: false).map { "\($0.0)=\($0.1)" }
+        #expect(items == ["order[followedCount]=desc", "includedTags[]=t1", "excludedTags[]=t2"])
+    }
+}
+
+@Suite struct ServerTests {
+    @Test func komgaSendsOneBasedProgress() async throws {
+        let transport = FakeTransport { _, _ in (204, [:], "") }
+        let source = KomgaSource(id: .init(rawValue: "k"), name: "K", base: URL(string: "http://nas")!, login: .apiKey("key"), transport: transport)
+        try await source.setProgress(.init(page: 4, isCompleted: false), chapterID: "b", mangaID: "s")
+        let request = try #require(await transport.requests.first)
+        #expect(request.httpMethod == "PATCH" && request.value(forHTTPHeaderField: "X-API-Key") == "key")
+        #expect(object(request.httpBody)["page"] as? Int == 5)
+    }
+
+    @Test func neverSendsKeysToOtherHosts() async throws {
+        let transport = FakeTransport { _, _ in (200, [:], "x") }
+        let base = URL(string: "http://nas")!
+        let sources: [any MangaSource] = [
+            KomgaSource(id: .init(rawValue: "k"), name: "K", base: base, login: .apiKey("key"), transport: transport),
+            KavitaSource(id: .init(rawValue: "v"), name: "V", base: base, apiKey: "key", transport: transport),
+        ]
+        for source in sources {
+            await #expect(throws: SourceError.forbidden) { try await source.imageData(ImageRef(url: URL(string: "http://evil/x")!)) }
+        }
+        #expect(await transport.requests.isEmpty)
+    }
+
+    @Test func suwayomiSignsInOnceAfterRejection() async throws {
+        let transport = FakeTransport { request, _ in
+            let query = object(request.httpBody)["query"] as? String ?? ""
+            if query.contains("login(") { return (200, [:], #"{"data": {"login": {"accessToken": "token"}}}"#) }
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer token" else { return (401, [:], "") }
+            return (200, [:], #"{"data": {"sources": {"nodes": []}}}"#)
+        }
+        let server = SuwayomiServer(base: URL(string: "http://nas:4567")!, login: .password(user: "u", password: "p"), transport: transport)
+        #expect(try await server.sources().isEmpty)
+        #expect(try await server.sources().isEmpty)
+        #expect(await transport.requests.count == 4)
+    }
+
+    @Test func suwayomiShowsUsefulErrors() async throws {
+        let transport = FakeTransport { _, _ in (200, [:], #"{"data": null, "errors": [{"message": "Exception while fetching data (/a/b) : Site is down"}]}"#) }
+        let server = SuwayomiServer(base: URL(string: "http://nas")!, login: .none, transport: transport)
+        await #expect(throws: SourceError.service("Site is down")) { try await server.sources() }
+    }
+
+    @Test func suwayomiResolvesPathsInSubfolders() {
+        let server = SuwayomiServer(base: URL(string: "http://nas/manga")!, login: .none)
+        #expect(server.resolve("/api/v1/x?y=1")?.absoluteString == "http://nas/manga/api/v1/x?y=1")
+        #expect(server.resolve("/manga/api/v1/x")?.absoluteString == "http://nas/manga/api/v1/x")
+    }
+
+    @Test func suwayomiAddressesNestedFilters() throws {
+        let group = SourceFilter(id: "2", name: "", control: .group([
+            .init(id: "2.0", name: "", control: .toggle(true)), .init(id: "2.1", name: "", control: .triState(.exclude)),
+        ]))
+        let changes = SuwayomiSource.changes([group])
+        #expect(changes.count == 2 && changes.allSatisfy { $0["position"] as? Int == 2 })
+        let inner = try #require(changes[1]["groupChange"] as? [String: Any])
+        #expect(inner["position"] as? Int == 1 && inner["triState"] as? String == "EXCLUDE")
+    }
+}
