@@ -28,8 +28,14 @@ jobs:
           bash scripts/start-servers.sh /tmp/servers
           wait $build || { cat build.log; exit 1; }
       - name: Test
+        timeout-minutes: 8
         run: |
-          docker run --rm --network host --env-file /tmp/servers/servers.env ${{ inputs.mangadex && '-e TEST_MANGADEX=1' || '' }} \
-            -v "$PWD:/src" -w /src swift:6.2 swift test --package-path Packages/SourceKit --filter Live
+          failed=0
+          for test in komga\\\( komgaFilters kavita suwayomi\\\( suwayomiOtherSignIns ${{ inputs.mangadex && 'browseAndRead' || '' }}; do
+            echo "== $test"
+            timeout -k 5 75 docker run --rm -t --network host --env-file /tmp/servers/servers.env ${{ inputs.mangadex && '-e TEST_MANGADEX=1' || '' }} \
+              -v "$PWD:/src" -w /src swift:6.2 swift test --skip-build --package-path Packages/SourceKit --filter "Live.*$test" || { echo "error: $test failed or timed out"; failed=1; }
+          done
+          exit $failed
       - if: failure()
         run: for name in komga kavita suwayomi suwayomi-basic suwayomi-simple; do echo "== $name"; docker logs --tail 40 $name 2>&1 || true; done
