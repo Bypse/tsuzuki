@@ -1,5 +1,36 @@
 # Tsuzuki
 
-A manga reader for iOS 26, in early development. It is built for MangaDex, Suwayomi, Komga and Kavita.
+A manga reader for iPhone and iPad, made for iOS 26. "Tsuzuki" (続き) means "to be continued".
+
+- **Sources:** MangaDex, Suwayomi (runs Tachiyomi extensions on your own computer), Komga and Kavita
+- **Reader:** right to left, left to right, vertical and webtoon, with two-page spreads, zoom, border cropping and color filters
+- **Library:** categories, filters, new-chapter updates, history and reading statistics
+- **Offline:** download queue that resumes where it stopped
+- **Sync:** progress with your servers, and optional AniList tracking
+- **Private:** no ads, analytics or accounts; optional Face ID lock
 
 Tsuzuki hosts no content and isn't affiliated with any of these services.
+
+## Install
+
+1. Download `Tsuzuki.ipa` from [Releases](https://github.com/Bypse/tsuzuki/releases).
+2. Import it with [iloader](https://github.com/nab138/iloader). On Windows, iloader needs iTunes installed.
+3. If iOS asks, turn on Developer Mode in Settings > Privacy & Security, and trust your Apple ID in Settings > General > VPN & Device Management.
+
+With a free Apple ID the app stops opening after 7 days. Install it again over the top to renew it; your library stays.
+
+## Build
+
+Needs a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+xcodegen generate && open Tsuzuki.xcodeproj
+```
+
+| Folder | Contents |
+|---|---|
+| `Packages/SourceKit` | Networking and the four sources |
+| `Packages/LibraryKit` | Database, progress rules and backups |
+| `App` | The app itself |
+
+`scripts/start-servers.sh` starts real Komga, Kavita and Suwayomi servers in Docker for the contract tests.
