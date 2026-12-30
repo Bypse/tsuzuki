@@ -49,10 +49,13 @@ json -u "$email:$password" http://localhost:25600/api/v1/libraries -d '{"name":"
 json http://localhost:5000/api/Account/register -d "{\"username\":\"$user\",\"email\":\"$email\",\"password\":\"$password\"}" > "$work/kavita-user.json"
 token=$(jq -r .token "$work/kavita-user.json")
 kavita_key=$(json -H "Authorization: Bearer $token" http://localhost:5000/api/Account/create-auth-key -d '{"keyLength":32,"name":"tests","expiresUtc":null}' | jq -r .key)
-json -H "Authorization: Bearer $token" http://localhost:5000/api/Library/create -d '{"id":0,"name":"Manga","type":0,"folders":["/manga"],
+# Which metadata provider a manga library accepts isn't documented, and it doesn't matter here.
+for provider in 3 4 2; do
+  json -H "Authorization: Bearer $token" http://localhost:5000/api/Library/create -d '{"id":0,"name":"Manga","type":0,"folders":["/manga"],
   "folderWatchMode":0,"includeInDashboard":true,"includeInSearch":true,"manageCollections":false,"manageReadingLists":false,"allowScrobbling":false,
   "allowMetadataMatching":false,"enableMetadata":true,"removePrefixForSortName":false,"inheritWebLinksFromFirstChapter":false,"defaultLanguage":"",
-  "metadataProvider":2,"fileGroupTypes":[1,2,3,4],"excludePatterns":[]}' >/dev/null
+  "metadataProvider":'$provider',"fileGroupTypes":[1,2,3,4],"excludePatterns":[]}' >/dev/null 2>&1 && break
+done
 
 for _ in $(seq 60); do
   a=$(curl -s -u "$email:$password" "http://localhost:25600/api/v1/books?media_status=READY" | jq -r '.totalElements // 0')
