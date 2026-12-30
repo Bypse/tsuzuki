@@ -73,9 +73,11 @@ struct DemoSource: MangaSource {
     }
 
     func chapters(mangaID: String) async throws -> [ChapterInfo] {
-        (1...24).reversed().map { number in
-            ChapterInfo(id: "\(mangaID)-\(number)", mangaID: mangaID, title: ["Low Water", "The Second Stair", "Salt", "Lamp Oil"][number % 4], number: Double(number),
-                        group: number % 5 == 0 ? "Harbor Scans" : "Tidepool", date: Date(timeIntervalSinceNow: -Double(25 - number) * 6 * 86400))
+        let titles = ["Low Water", "The Second Stair", "Salt", "Lamp Oil"]
+        return (1...24).reversed().map { (number: Int) -> ChapterInfo in
+            let age = TimeInterval((25 - number) * 6 * 86400)
+            return ChapterInfo(id: "\(mangaID)-\(number)", mangaID: mangaID, title: titles[number % 4], number: Double(number),
+                               group: number % 5 == 0 ? "Harbor Scans" : "Tidepool", date: Date(timeIntervalSinceNow: -age))
         }
     }
 
@@ -108,7 +110,9 @@ struct DemoSource: MangaSource {
                 UIColor(hue: hue, saturation: 0.8, brightness: 0.36 - CGFloat(ridge) * 0.08, alpha: 1).setFill()
                 context.move(to: CGPoint(x: 0, y: 900))
                 for x in stride(from: 0, through: 600, by: 20) {
-                    context.addLine(to: CGPoint(x: Double(x), y: 520 + Double(ridge) * 95 + 48 * sin(Double(x) / 90 + Double(ridge * 2 + index))))
+                    let phase = Double(x) / 90 + Double(ridge * 2 + index)
+                    let y: Double = 520 + Double(ridge) * 95 + 48 * sin(phase)
+                    context.addLine(to: CGPoint(x: Double(x), y: y))
                 }
                 context.addLine(to: CGPoint(x: 600, y: 900))
                 context.fillPath()
@@ -125,12 +129,15 @@ struct DemoSource: MangaSource {
             context.fill(CGRect(origin: .zero, size: size))
             let rows = 3
             for row in 0..<rows {
-                let split = 0.35 + 0.3 * CGFloat((row + index) % 2), height = (size.height - 100) / CGFloat(rows)
+                let split: CGFloat = (row + index) % 2 == 0 ? 0.35 : 0.65
+                let height: CGFloat = (size.height - 100) / CGFloat(rows)
                 for column in 0..<2 {
                     let width = size.width - 80
-                    let panel = CGRect(x: 40 + (column == 0 ? 0 : width * split), y: 50 + height * CGFloat(row),
-                                       width: width * (column == 0 ? split : 1 - split) - 12, height: height - 14)
-                    UIColor(white: 0.95 - 0.13 * CGFloat((row * 2 + column + index) % 5), alpha: 1).setFill()
+                    let left: CGFloat = column == 0 ? 40 : 40 + width * split
+                    let share: CGFloat = column == 0 ? split : 1 - split
+                    let panel = CGRect(x: left, y: 50 + height * CGFloat(row), width: width * share - 12, height: height - 14)
+                    let shade = CGFloat((row * 2 + column + index) % 5)
+                    UIColor(white: 0.95 - 0.13 * shade, alpha: 1).setFill()
                     context.fill(panel)
                     context.saveGState()
                     context.clip(to: panel)
