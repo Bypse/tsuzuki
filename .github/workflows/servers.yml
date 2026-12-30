@@ -1,0 +1,35 @@
+name: Servers
+on:
+  push:
+    branches: [main, dev]
+    paths: ['Packages/SourceKit/**', 'scripts/start-servers.sh', '.github/workflows/servers.yml']
+  workflow_dispatch:
+    inputs:
+      mangadex:
+        description: Also test against MangaDex
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contract:
+    name: Real servers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: command -v convert >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick)
+      - name: Start servers and build tests
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src swift:6.2 swift build --build-tests --package-path Packages/SourceKit > build.log 2>&1 & build=$!
+          bash scripts/start-servers.sh /tmp/servers
+          wait $build || { cat build.log; exit 1; }
+      - name: Test
+        run: |
+          docker run --rm --network host --env-file /tmp/servers/servers.env ${{ inputs.mangadex && '-e TEST_MANGADEX=1' || '' }} \
+            -v "$PWD:/src" -w /src swift:6.2 swift test --package-path Packages/SourceKit --filter Live
+      - if: failure()
+        run: for name in komga kavita suwayomi suwayomi-basic suwayomi-simple; do echo "== $name"; docker logs --tail 40 $name 2>&1 || true; done

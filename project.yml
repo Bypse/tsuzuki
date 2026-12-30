@@ -50,8 +50,26 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [app.tsuzuki.refresh]
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
+  TsuzukiTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: Tsuzuki }]
+    settings:
+      base: { GENERATE_INFOPLIST_FILE: YES }
+  TsuzukiUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: Tsuzuki }]
+    settings:
+      base: { GENERATE_INFOPLIST_FILE: YES }
 schemes:
   Tsuzuki:
     build:
       targets:
         Tsuzuki: all
+        TsuzukiTests: [test]
+        TsuzukiUITests: [test]
+    test:
+      targets: [TsuzukiTests, TsuzukiUITests]

@@ -1,0 +1,52 @@
+name: Simulator
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.device }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Choose Xcode and simulator
+        run: |
+          app=$(ls -d /Applications/Xcode_26.*.app | sort -V | tail -1)
+          export DEVELOPER_DIR="$app/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          id=$(xcrun simctl list devices available -j | jq -r --arg want "${{ matrix.device == 'iPhone' && 'iPhone 17 Pro' || 'iPad Air 11' }}" \
+            '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .key as $os | .value[] | select(.name | startswith($want)) | {os: $os, id: .udid, name}]
+             | sort_by(.os) | last | .id')
+          echo "SIMULATOR=$id" | tee -a "$GITHUB_ENV"
+          xcrun simctl boot "$id" || true
+      - run: brew install --quiet xcodegen && xcodegen generate
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test -project Tsuzuki.xcodeproj -scheme Tsuzuki -destination "id=$SIMULATOR" -derivedDataPath build \
+            -resultBundlePath Results.xcresult CODE_SIGNING_ALLOWED=NO | tee test.log | grep -E "error:|Test (Case|Suite|run)|✘|✔|measured|BUILD|TEST"
+      - name: Collect screenshots
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --path Results.xcresult --output-path shots || true
+          cd shots && jq -r '.[].attachments[] | "\(.exportedFileName)\t\(.suggestedHumanReadableName)"' manifest.json \
+            | while IFS=$'\t' read -r file name; do mv "$file" "$(echo "$name" | sed -E 's/_[0-9]+_[0-9A-F-]{36}//')" || true; done
+          for f in *.png; do sips -Z 1400 "$f" >/dev/null; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screenshots-${{ matrix.device }}', path: shots }
