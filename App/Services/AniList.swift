@@ -3,6 +3,8 @@ import LibraryKit
 import Observation
 import SourceKit
 
+private struct AniListReply<T: Decodable>: Decodable { let data: T }
+
 /// Optional progress tracking with an AniList account.
 @MainActor @Observable
 final class AniList {
@@ -95,13 +97,12 @@ final class AniList {
     }
 
     private static func run<T: Decodable & Sendable>(_ query: String, _ variables: [String: any Sendable], token: String?, as type: T.Type) async throws -> T {
-        struct Envelope: Decodable { let data: T }
         let body = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables] as [String: Any])
         var headers = ["Accept": "application/json"]
         if let token { headers["Authorization"] = "Bearer \(token)" }
         do {
             let data = try await HTTPClient().data(URL(string: "https://graphql.anilist.co")!, method: "POST", body: body, headers: headers)
-            return try JSONDecoder().decode(Envelope.self, from: data).data
+            return try JSONDecoder().decode(AniListReply<T>.self, from: data).data
         } catch SourceError.server(status: 400) where token != nil {
             throw SourceError.notSignedIn // AniList answers 400 to a bad token.
         }

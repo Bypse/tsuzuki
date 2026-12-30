@@ -180,7 +180,7 @@ public struct Server: Codable, Hashable, Sendable, Identifiable, FetchableRecord
 
 // MARK: - Combined results
 
-public struct LibraryItem: Hashable, Sendable, Identifiable, Decodable, FetchableRecord {
+public struct ShelfItem: Hashable, Sendable, Identifiable, Decodable, FetchableRecord {
     public var id: String { manga.id }
     public var manga: Manga
     public var unread: Int
@@ -212,4 +212,6 @@ public struct ReadingStats: Hashable, Sendable {
     public var longestStreak = 0
     /// Seconds read on each day, by start of day.
     public var days: [Date: Double] = [:]
+
+    public init() {}
 }

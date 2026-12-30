@@ -6,7 +6,7 @@ struct LibraryFilter: Equatable {
     var unread = false, started = false, downloaded = false, completed = false
     var isActive: Bool { unread || started || downloaded || completed }
 
-    func matches(_ item: LibraryItem) -> Bool {
+    func matches(_ item: ShelfItem) -> Bool {
         (!unread || item.unread > 0) && (!downloaded || item.downloaded > 0)
             && (!started || item.manga.lastReadAt != nil) && (!completed || item.manga.status == .completed)
     }
@@ -16,7 +16,7 @@ struct LibraryScreen: View {
     @Environment(AppModel.self) private var app
     let openBrowse: () -> Void
 
-    @State private var items: [LibraryItem]?
+    @State private var items: [ShelfItem]?
     @State private var categories: [LibraryCategory] = []
     @State private var memberships: [String: Set<String>] = [:]
     @State private var category: String?
@@ -31,7 +31,7 @@ struct LibraryScreen: View {
         var id: String { if case .assign = self { "assign" } else { "categories" } }
     }
 
-    private var shown: [LibraryItem] {
+    private var shown: [ShelfItem] {
         let matches = (items ?? []).filter { item in
             (category == nil || memberships[item.id]?.contains(category!) == true) && filter.matches(item)
                 && (query.isEmpty || item.manga.title.localizedStandardContains(query)
@@ -137,7 +137,7 @@ struct LibraryScreen: View {
     }
 
     @ViewBuilder
-    private func cell(_ item: LibraryItem, @ViewBuilder label: () -> some View) -> some View {
+    private func cell(_ item: ShelfItem, @ViewBuilder label: () -> some View) -> some View {
         if let selection {
             let isOn = selection.contains(item.id)
             Button {
@@ -268,7 +268,7 @@ extension LibrarySort {
 }
 
 private struct LibraryRow: View {
-    let item: LibraryItem
+    let item: ShelfItem
 
     var body: some View {
         HStack(spacing: 14) {

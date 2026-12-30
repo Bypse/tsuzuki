@@ -18,7 +18,8 @@ actor ImagePipeline {
     private struct Key: Hashable { let image: String; let style: ImageStyle }
 
     private let folder: URL
-    private let memory = NSCache<NSString, UIImage>()
+    /// NSCache is safe to use from any thread.
+    private nonisolated(unsafe) let memory = NSCache<NSString, UIImage>()
     private var rendering: [Key: Task<UIImage, any Error>] = [:]
     private var fetching: [String: Task<Data, any Error>] = [:]
 

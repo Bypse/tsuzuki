@@ -213,9 +213,9 @@ public final class LibraryStore: Sendable {
         WHERE manga.inLibrary
         """
 
-    public static func library(_ db: Database) throws -> [LibraryItem] {
+    public static func library(_ db: Database) throws -> [ShelfItem] {
         try Row.fetchAll(db, sql: libraryQuery).map { row in
-            LibraryItem(manga: try Manga(row: row), unread: row["unread"], downloaded: row["downloaded"], total: row["total"],
+            ShelfItem(manga: try Manga(row: row), unread: row["unread"], downloaded: row["downloaded"], total: row["total"],
                         newestChapter: row["newestChapter"])
         }
     }
@@ -224,11 +224,11 @@ public final class LibraryStore: Sendable {
         try String.fetchSet(db, sql: "SELECT id FROM manga WHERE inLibrary")
     }
 
-    public static func sort(_ items: [LibraryItem], by sort: LibrarySort, ascending: Bool) -> [LibraryItem] {
-        func byTitle(_ a: LibraryItem, _ b: LibraryItem) -> Bool {
+    public static func sort(_ items: [ShelfItem], by sort: LibrarySort, ascending: Bool) -> [ShelfItem] {
+        func byTitle(_ a: ShelfItem, _ b: ShelfItem) -> Bool {
             a.manga.title.localizedStandardCompare(b.manga.title) == .orderedAscending
         }
-        func compare<T: Comparable>(_ value: (LibraryItem) -> T) -> [LibraryItem] {
+        func compare<T: Comparable>(_ value: (ShelfItem) -> T) -> [ShelfItem] {
             items.sorted { a, b in
                 let (x, y) = (value(a), value(b))
                 return x == y ? byTitle(a, b) : (ascending ? x < y : x > y)
