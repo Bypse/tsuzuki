@@ -143,7 +143,7 @@ private struct ReaderContent: View {
                     chapterButton(forward: false)
                     HStack(spacing: 12) {
                         Text("\(page + 1)").frame(minWidth: 24)
-                        Slider(value: Binding(get: { sliderPage ?? Double(model.currentPage) }, set: { sliderPage = $0 }), in: 0...last, step: 1) {
+                        Slider(value: Binding(get: { sliderPage ?? Double(model.currentPage) }, set: { sliderPage = $0.rounded() }), in: 0...last) {
                             Text("Page")
                         } onEditingChanged: { editing in
                             if !editing, let value = sliderPage {
@@ -152,6 +152,7 @@ private struct ReaderContent: View {
                             }
                         }
                         .accessibilityValue("Page \(page + 1) of \(model.pageCount)")
+                        .accessibilityAdjustableAction { model.jump(to: model.currentPage + ($0 == .increment ? 1 : -1)) }
                         Text("\(model.pageCount)").frame(minWidth: 24)
                     }
                     .font(.footnote.weight(.semibold)).monospacedDigit()

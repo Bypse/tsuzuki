@@ -7,6 +7,11 @@ final class ReadingTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo"] + arguments
         app.launch()
+        // The demo library saves its categories last, so nothing moves around after this.
+        if !arguments.contains("-empty") {
+            XCTAssert(app.buttons["Slow burns"].waitForExistence(timeout: 60))
+            sleep(1)
+        }
         return app
     }
 
@@ -56,8 +61,7 @@ final class ReadingTests: XCTestCase {
         XCTAssert(slider.waitForExistence(timeout: 5))
         XCTAssertEqual(slider.value as? String, "Page 5 of 8")
         app.buttons["Close"].tap()
-        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Page 5 of 8'")).firstMatch.waitForExistence(timeout: 8)
-            || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Page 5 of 8'")).firstMatch.exists)
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Page 5 of 8'")).firstMatch.waitForExistence(timeout: 8))
     }
 
     func testReadsIntoTheNextChapter() {
@@ -124,6 +128,7 @@ final class ReadingTests: XCTestCase {
         sleep(1)
         snap("dark-library")
         tab("Updates", in: app); sleep(1); snap("dark-updates")
+        XCTAssert(app.navigationBars["Updates"].exists)
         tab("History", in: app); sleep(1); snap("dark-history")
         app.buttons["Statistics"].firstMatch.tap(); sleep(1); snap("dark-stats")
         tab("Browse", in: app); sleep(1); snap("dark-browse")
@@ -136,6 +141,45 @@ final class ReadingTests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
         tab("More", in: app); sleep(1); snap("dark-more")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch.tap(); sleep(1); snap("dark-appearance")
+    }
+
+    func testLandscapeAndReaderSettings() {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let app = launch("-theme-dark")
+        cover("Cartographer", in: app).tap()
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Continue Chapter'")).firstMatch
+        XCTAssert(resume.waitForExistence(timeout: 10))
+        sleep(1); snap("dark-manga")
+        resume.tap()
+        XCTAssert(app.sliders["Page"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2); snap("landscape-controls")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(1); snap("landscape")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(app.buttons["Reader Settings"].waitForExistence(timeout: 5))
+        app.buttons["Reader Settings"].tap()
+        XCTAssert(app.switches["Only for this manga"].waitForExistence(timeout: 5) || app.swipeUpAndFindSwitch("Only for this manga"))
+        snap("reader-settings")
+    }
+
+    func testSettingsScreens() {
+        let app = launch()
+        tab("More", in: app)
+        for name in ["Downloads", "Reader", "Library and Updates", "Privacy", "MangaDex", "Servers", "AniList"] {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssert(row.waitForExistence(timeout: 5), name)
+            if !row.isHittable { app.swipeUp() }
+            row.tap()
+            XCTAssert(app.navigationBars[name].waitForExistence(timeout: 5), name)
+            sleep(1); snap("settings-" + name.replacingOccurrences(of: " ", with: "-"))
+            app.navigationBars[name].buttons.firstMatch.tap()
+        }
+        tab("Browse", in: app)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add a Server'")).firstMatch.tap()
+        sleep(1); snap("add-server")
     }
 
     func testEmptyLibrary() {
@@ -154,6 +198,11 @@ final class ReadingTests: XCTestCase {
 }
 
 private extension XCUIApplication {
+    func swipeUpAndFindSwitch(_ title: String) -> Bool {
+        swipeUp()
+        return switches[title].firstMatch.waitForExistence(timeout: 5)
+    }
+
     func swipeUpAndFind(_ title: String) -> Bool {
         swipeUp()
         return buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.waitForExistence(timeout: 5)

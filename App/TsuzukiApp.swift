@@ -61,11 +61,31 @@ struct RootView: View {
         .tint(app.preferences.accent.color)
         .overlay(alignment: .top) { NoticeView() }
         .preferredColorScheme(app.preferences.theme.colorScheme)
+        .background { DarkLevel(isBlack: app.preferences.theme == .black) }
         .onChange(of: app.lock.isLocked || (app.preferences.appLock && phase != .active), initial: true) { _, isCovered in
             LockWindow.shared.show(isCovered, app: app)
         }
         .observing($updates) { try LibraryStore.unseenUpdates($0) }
     }
+}
+
+/// Makes dark mode a soft charcoal by asking the system for its raised colors everywhere. "True black" keeps the plain ones.
+private struct DarkLevel: UIViewRepresentable {
+    let isBlack: Bool
+
+    final class Probe: UIView {
+        var isBlack = false { didSet { apply() } }
+        override func didMoveToWindow() { super.didMoveToWindow(); apply() }
+        private func apply() { window?.traitOverrides.userInterfaceLevel = isBlack ? .base : .elevated }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) { if view.isBlack != isBlack { view.isBlack = isBlack } }
 }
 
 private struct NoticeView: View {
@@ -113,6 +133,7 @@ private final class LockWindow {
         case .light: .light
         case .dark, .black: .dark
         }
+        new.traitOverrides.userInterfaceLevel = app.preferences.theme == .black ? .base : .elevated
         new.rootViewController = UIHostingController(rootView: LockedView().environment(app))
         new.makeKeyAndVisible()
         window = new

@@ -99,5 +99,7 @@ struct FeedRow: View {
             }
             .buttonStyle(.plain)
         }
+        // Without this, the list draws the cover's link arrow in the middle of the row.
+        .navigationLinkIndicatorVisibility(.hidden)
     }
 }

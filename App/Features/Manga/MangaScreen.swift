@@ -274,8 +274,17 @@ struct MangaScreen: View {
         } else if let next = LibraryStore.resumeChapter(in: all) {
             let hasStarted = all.contains { $0.isRead || $0.isStarted }
             Button { open(next) } label: {
-                Label(hasStarted ? "Continue \(next.name)" : "Start Reading", systemImage: "play.fill")
-                    .font(.headline).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
+                HStack(spacing: 10) {
+                    Image(systemName: "play.fill").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(hasStarted ? "Continue \(next.name)" : "Start Reading").font(.headline)
+                        if next.isStarted, !next.isRead {
+                            Text("Page \(next.lastPage + 1)" + (next.pageCount.map { " of \($0)" } ?? "")).font(.caption).opacity(0.85)
+                        }
+                    }
+                }
+                .lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
+                .accessibilityElement(children: .combine)
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large)
             .padding(.bottom, 8)
