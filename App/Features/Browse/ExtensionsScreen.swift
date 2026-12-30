@@ -69,10 +69,11 @@ struct ExtensionsScreen: View {
     }
 
     private func row(_ item: SuwayomiExtension) -> some View {
-        HStack {
+        let language: String = Locale.current.localizedString(forIdentifier: item.lang) ?? item.lang
+        return HStack {
             VStack(alignment: .leading) {
                 Text(item.name)
-                Text([Locale.current.localizedString(forIdentifier: item.lang) ?? item.lang, item.versionName, item.isObsolete ? "Obsolete" : nil,
+                Text([language, item.versionName, item.isObsolete ? "Obsolete" : nil,
                       item.isAdult ? "18+" : nil].compactMap(\.self).joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
             }
