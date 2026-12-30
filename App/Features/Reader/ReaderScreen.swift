@@ -75,8 +75,8 @@ private struct ReaderContent: View {
     private var pages: some View {
         if !model.segments.isEmpty {
             switch model.direction {
-            case .webtoon: WebtoonReader(model: model, onTap: tapped)
-            default: PagedReader(model: model, onTap: tapped).id(model.direction)
+            case .webtoon: WebtoonReader(model: model, onTap: tapped, onSwipe: hideControls)
+            default: PagedReader(model: model, onTap: tapped, onSwipe: hideControls).id(model.direction)
             }
         }
     }
@@ -91,6 +91,11 @@ private struct ReaderContent: View {
 
     private func tapped(_ action: TapAction) {
         withAnimation(.snappy(duration: 0.25)) { showsControls = action == .menu ? !showsControls : false }
+    }
+
+    private func hideControls() {
+        guard showsControls else { return }
+        withAnimation(.snappy(duration: 0.25)) { showsControls = false }
     }
 
     private var pageNumber: some View {

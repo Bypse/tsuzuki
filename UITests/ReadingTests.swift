@@ -51,6 +51,8 @@ final class ReadingTests: XCTestCase {
         sleep(1)
         snap("reader")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(1)
+        snap("reader-after-tap")
         XCTAssert(slider.waitForExistence(timeout: 5))
         XCTAssertEqual(slider.value as? String, "Page 5 of 8")
         app.buttons["Close"].tap()

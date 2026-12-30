@@ -56,7 +56,8 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path Results.xcresult --output-path shots || true
           cd shots && jq -r '.[].attachments[] | "\(.exportedFileName)\t\(.suggestedHumanReadableName)"' manifest.json \
-            | while IFS=$'\t' read -r file name; do mv "$file" "$(echo "$name" | sed -E 's/_[0-9]+_[0-9A-F-]{36}//')" || true; done
+            | while IFS=$'\t' read -r file name; do mv "$file" "$(echo "$name" | sed -E 's/_[0-9]+_[0-9A-F-]{36}//' | tr -cd 'A-Za-z0-9._ -')" || true; done
+          rm -f ./*.mp4 ./*Synthesized* ./*.plist
           for f in *.png; do sips -Z 1400 "$f" >/dev/null; done
       - uses: actions/upload-artifact@v4
         if: always()

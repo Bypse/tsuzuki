@@ -6,11 +6,13 @@ import UIKit
 struct WebtoonReader: UIViewControllerRepresentable {
     let model: ReaderModel
     let onTap: (TapAction) -> Void
+    let onSwipe: () -> Void
 
     func makeUIViewController(context: Context) -> WebtoonController { WebtoonController(model: model) }
 
     func updateUIViewController(_ controller: WebtoonController, context: Context) {
         controller.onTap = onTap
+        controller.onSwipe = onSwipe
         controller.refresh(target: model.target, segments: model.segments.map(\.chapter.id), style: model.style,
                            margin: model.settings.webtoonMargin, failures: model.failures)
     }
@@ -81,6 +83,7 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     private var lastWidth: CGFloat = 0
     private var pinchStart: CGFloat = 1
     var onTap: (TapAction) -> Void = { _ in }
+    var onSwipe: () -> Void = {}
 
     init(model: ReaderModel) {
         self.model = model
@@ -245,6 +248,8 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     }
 
     // MARK: Position
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { onSwipe() }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if scrollView.isTracking || scrollView.isDecelerating { report() }

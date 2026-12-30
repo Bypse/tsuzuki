@@ -6,6 +6,7 @@ import UIKit
 struct PagedReader: UIViewControllerRepresentable {
     let model: ReaderModel
     let onTap: (TapAction) -> Void
+    let onSwipe: () -> Void
 
     func makeUIViewController(context: Context) -> PagedReaderController {
         PagedReaderController(model: model, isVertical: model.direction == .vertical)
@@ -13,6 +14,7 @@ struct PagedReader: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: PagedReaderController, context: Context) {
         controller.onTap = onTap
+        controller.onSwipe = onSwipe
         // Reading these here makes SwiftUI call this again when they change.
         controller.refresh(.init(
             target: model.target, segments: model.segments.map(\.chapter.id), usesSpreads: model.usesSpreads, offset: model.settings.offsetSpreads,
@@ -38,6 +40,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private var isMoving = false
     private var needsRefresh = false
     var onTap: (TapAction) -> Void = { _ in }
+    var onSwipe: () -> Void = {}
 
     init(model: ReaderModel, isVertical: Bool) {
         self.model = model
@@ -130,7 +133,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         neighbor(controller, forward: !isReversed)
     }
 
-    func pageViewController(_ pager: UIPageViewController, willTransitionTo pending: [UIViewController]) { isMoving = true }
+    func pageViewController(_ pager: UIPageViewController, willTransitionTo pending: [UIViewController]) {
+        isMoving = true
+        onSwipe()
+    }
 
     func pageViewController(_ pager: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController],
                             transitionCompleted completed: Bool) {
