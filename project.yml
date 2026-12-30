@@ -14,6 +14,8 @@ settings:
 packages:
   SourceKit:
     path: Packages/SourceKit
+  LibraryKit:
+    path: Packages/LibraryKit
   GRDB:
     url: https://github.com/groue/GRDB.swift
     exactVersion: 7.12.1
@@ -24,6 +26,7 @@ targets:
     sources: [App]
     dependencies:
       - package: SourceKit
+      - package: LibraryKit
       - package: GRDB
     settings:
       base:

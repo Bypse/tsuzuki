@@ -123,8 +123,8 @@ enum Dates {
         guard var text, !text.isEmpty else { return nil }
         if text.count == 10 { text += "T00:00:00Z" }
         // Some servers omit the zone and send up to seven fractional digits.
-        text = text.replacing(/\.\d+/, with: "")
-        if text.firstMatch(of: /(Z|[+-]\d\d:?\d\d)$/) == nil { text += "Z" }
+        text = text.replacing(#/\.\d+/#, with: "")
+        if text.firstMatch(of: #/(Z|[+-]\d\d:?\d\d)$/#) == nil { text += "Z" }
         guard let date = try? Date(text, strategy: .iso8601) else { return nil }
         return date.timeIntervalSince1970 < 0 ? nil : date
     }

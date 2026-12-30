@@ -91,15 +91,15 @@ public actor SuwayomiServer {
     }
     private struct Anything: Decodable { init(from decoder: any Decoder) throws {} }
 
-    func runIgnoringResult(_ query: String, _ variables: [String: Any] = [:]) async throws {
-        _ = try await run(query, body: jsonBody(["query": query, "variables": variables]), as: Anything.self)
+    nonisolated func runIgnoringResult(_ query: String, _ variables: [String: Any] = [:]) async throws {
+        _ = try await send(body: jsonBody(["query": query, "variables": variables]), as: Anything.self)
     }
 
-    func run<T: Decodable>(_ query: String, _ variables: [String: Any] = [:], as type: T.Type) async throws -> T {
-        try await run(query, body: jsonBody(["query": query, "variables": variables]), as: type)
+    nonisolated func run<T: Decodable & Sendable>(_ query: String, _ variables: [String: Any] = [:], as type: T.Type) async throws -> T {
+        try await send(body: jsonBody(["query": query, "variables": variables]), as: type)
     }
 
-    private func run<T: Decodable>(_ query: String, body: Data, as type: T.Type) async throws -> T {
+    private func send<T: Decodable & Sendable>(body: Data, as type: T.Type) async throws -> T {
         let url = base.endpoint("api/graphql")
         do {
             return try Self.unwrap(type, await http.data(url, method: "POST", body: body, headers: authorization()))
@@ -115,7 +115,7 @@ public actor SuwayomiServer {
         if let message = reply.errors?.first?.message {
             if message.localizedCaseInsensitiveContains("unauthorized") { throw SourceError.notSignedIn }
             // The server puts "Exception while fetching data (/path) : " in front of the useful part.
-            throw SourceError.service(message.replacing(/^Exception while fetching data \([^)]*\) : /, with: ""))
+            throw SourceError.service(message.replacing(#/^Exception while fetching data \([^)]*\) : /#, with: ""))
         }
         guard let value = reply.data else { throw SourceError.badResponse }
         return value

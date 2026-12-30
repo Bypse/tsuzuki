@@ -1,0 +1,94 @@
+import Foundation
+import GRDB
+import SourceKit
+
+/// Everything worth keeping, apart from passwords, keys and downloaded files.
+public struct Backup: Codable, Sendable {
+    public static let currentVersion = 1
+    public var version = Backup.currentVersion
+    public var createdAt: Date
+    public var manga: [Manga]
+    public var chapters: [Chapter]
+    public var categories: [Category]
+    public var memberships: [String: Set<String>]
+    public var sessions: [ReadingSession]
+    public var servers: [Server]
+    /// App settings, encoded by the app.
+    public var settings: Data?
+
+    public enum Problem: Error, LocalizedError {
+        case unreadable, tooNew
+        public var errorDescription: String? {
+            switch self {
+            case .unreadable: "This file isn't a Tsuzuki backup, or it's damaged."
+            case .tooNew: "This backup was made by a newer version of Tsuzuki. Update the app, then try again."
+            }
+        }
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        return try encoder.encode(self)
+    }
+
+    public static func decode(_ data: Data) throws -> Backup {
+        struct Version: Decodable { let version: Int }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        guard let version = try? decoder.decode(Version.self, from: data).version else { throw Problem.unreadable }
+        guard version <= currentVersion else { throw Problem.tooNew }
+        do { return try decoder.decode(Backup.self, from: data) } catch { throw Problem.unreadable }
+    }
+}
+
+public extension LibraryStore {
+    func makeBackup(settings: Data? = nil, now: Date = Date()) async throws -> Backup {
+        try await database.read { db in
+            // Manga that were only looked at aren't worth saving.
+            let manga = try Manga.filter(sql: "inLibrary OR lastReadAt IS NOT NULL").fetchAll(db)
+            let ids = Set(manga.map(\.id))
+            return Backup(
+                createdAt: now, manga: manga, chapters: try Chapter.fetchAll(db).filter { ids.contains($0.mangaID) },
+                categories: try Self.categories(db), memberships: try Self.memberships(db),
+                sessions: try ReadingSession.fetchAll(db), servers: try Self.servers(db), settings: settings)
+        }
+    }
+
+    /// Adds a backup to what's already here. Nothing is deleted, and read chapters stay read.
+    func restore(_ backup: Backup) async throws {
+        try await database.write { db in
+            for server in backup.servers where try !Server.exists(db, key: server.id) { try server.insert(db) }
+            for category in backup.categories where try !Category.exists(db, key: category.id) { try category.insert(db) }
+            for saved in backup.manga {
+                guard var known = try Manga.fetchOne(db, key: saved.id) else { try saved.insert(db); continue }
+                known.inLibrary = known.inLibrary || saved.inLibrary
+                known.addedAt = [known.addedAt, saved.addedAt].compactMap(\.self).min()
+                known.lastReadAt = [known.lastReadAt, saved.lastReadAt].compactMap(\.self).max()
+                known.readerSettings = known.readerSettings ?? saved.readerSettings
+                known.trackerID = known.trackerID ?? saved.trackerID
+                try known.update(db)
+            }
+            for saved in backup.chapters {
+                guard var known = try Chapter.fetchOne(db, key: saved.id) else {
+                    if try Manga.exists(db, key: saved.mangaID) { try saved.insert(db) }
+                    continue
+                }
+                if (saved.readAt ?? .distantPast) > (known.readAt ?? .distantPast) {
+                    known.readAt = saved.readAt
+                    known.lastPage = saved.lastPage
+                }
+                known.isRead = known.isRead || saved.isRead
+                known.isBookmarked = known.isBookmarked || saved.isBookmarked
+                known.foundAt = known.foundAt ?? saved.foundAt
+                try known.update(db)
+            }
+            for (manga, categories) in backup.memberships where try Manga.exists(db, key: manga) {
+                for category in categories where try Category.exists(db, key: category) {
+                    try MangaCategory(mangaID: manga, categoryID: category).save(db)
+                }
+            }
+            for session in backup.sessions { try session.save(db) }
+        }
+    }
+}
