@@ -67,8 +67,11 @@ struct LiveServerTests {
             try await source.check()
             try await exercise(source)
         }
+        // Linux's URLSession hangs on this reply. Tests/NetworkTests.swift covers it with Apple's.
+        #if canImport(Darwin)
         let wrong = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: .apiKey("wrong"), transport: LoggingTransport())
         await #expect(throws: SourceError.notSignedIn) { try await wrong.check() }
+        #endif
     }
 
     @Test func komgaFilters() async throws {
