@@ -27,8 +27,7 @@ jobs:
         run: |
           app=$(ls -d /Applications/Xcode_26.*.app | sort -V | tail -1)
           echo "DEVELOPER_DIR=$app/Contents/Developer" | tee -a "$GITHUB_ENV"
-      - run: brew install --quiet xcodegen
-      - run: xcodegen generate
+      - run: bash scripts/get-xcodegen.sh
       - name: Build
         run: |
           set -o pipefail

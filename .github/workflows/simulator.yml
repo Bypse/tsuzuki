@@ -34,7 +34,7 @@ jobs:
              | sort_by(.os) | last | .id')
           echo "SIMULATOR=$id" | tee -a "$GITHUB_ENV"
           xcrun simctl boot "$id" || true
-      - run: brew install --quiet xcodegen && xcodegen generate
+      - run: bash scripts/get-xcodegen.sh
       - name: Test
         run: |
           set -o pipefail
