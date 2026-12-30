@@ -114,7 +114,8 @@ final class ReadingTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chapter 24'")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 10))
         if !row.isHittable { app.swipeUp() }
-        row.press(forDuration: 1.2)
+        sleep(1)
+        row.press(forDuration: 2.5)
         app.buttons["Download"].firstMatch.tap()
         XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chapter 24' AND label CONTAINS 'Downloaded'")).firstMatch.waitForExistence(timeout: 20))
         snap("chapters")
