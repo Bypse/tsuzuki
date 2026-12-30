@@ -37,9 +37,14 @@ jobs:
       - run: bash scripts/get-xcodegen.sh
       - name: Test
         run: |
-          set -o pipefail
-          xcodebuild test -project Tsuzuki.xcodeproj -scheme Tsuzuki -destination "id=$SIMULATOR" -derivedDataPath build \
-            -resultBundlePath Results.xcresult CODE_SIGNING_ALLOWED=NO > test.log 2>&1 && ok=0 || ok=1
+          args=(-project Tsuzuki.xcodeproj -scheme Tsuzuki -destination "id=$SIMULATOR" -derivedDataPath build CODE_SIGN_IDENTITY=-)
+          ok=1
+          if xcodebuild build-for-testing "${args[@]}" > test.log 2>&1; then
+            # A busy Mac needs a while to finish starting the simulator, and apps can't launch before that.
+            xcrun simctl bootstatus "$SIMULATOR" -b || true
+            xcrun simctl install "$SIMULATOR" build/Build/Products/Debug-iphonesimulator/Tsuzuki.app
+            xcodebuild test-without-building "${args[@]}" -parallel-testing-enabled NO -resultBundlePath Results.xcresult >> test.log 2>&1 && ok=0
+          fi
           grep -E "error:|Test (Case|Suite|run)|✘|✔|measured|BUILD|TEST" test.log | sort -u | tail -150
           [ $ok = 0 ] || grep -nE -A25 "SwiftCompile.*failed|Stack dump|Please submit" test.log | cut -c1-600 | head -80
           exit $ok
