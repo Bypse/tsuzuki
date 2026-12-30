@@ -24,8 +24,19 @@ public actor SuwayomiServer {
     public nonisolated let base: URL
     private let login: ServerLogin
     private let http: HTTPClient
-    private var accessToken: String?
-    private var signIn: Task<String, any Error>?
+    private var session: Session?
+    private var signIn: Task<Session, any Error>?
+
+    /// How the server remembers us, depending on its login mode.
+    private enum Session: Sendable {
+        case token(String)
+        /// The cookie itself is kept by the transport.
+        case cookie
+
+        var headers: [String: String] {
+            if case .token(let token) = self { ["Authorization": "Bearer \(token)"] } else { [:] }
+        }
+    }
 
     public init(base: URL, login: ServerLogin, transport: any HTTPTransport = URLSessionTransport()) {
         self.base = base
@@ -104,9 +115,9 @@ public actor SuwayomiServer {
         do {
             return try Self.unwrap(type, await http.data(url, method: "POST", body: body, headers: authorization()))
         } catch SourceError.notSignedIn where canSignIn {
-            // No token yet, or it expired.
-            let token = try await freshToken()
-            return try Self.unwrap(type, await http.data(url, method: "POST", body: body, headers: ["Authorization": "Bearer \(token)"]))
+            // Not signed in yet, or the session expired.
+            let headers = try await freshSession().headers
+            return try Self.unwrap(type, await http.data(url, method: "POST", body: body, headers: headers))
         }
     }
 
@@ -124,31 +135,62 @@ public actor SuwayomiServer {
     private var canSignIn: Bool { if case .password = login { true } else { false } }
 
     private func authorization() -> [String: String] {
-        if let accessToken { return ["Authorization": "Bearer \(accessToken)"] }
+        if let session { return session.headers }
         if let basic = login.basicHeader { return ["Authorization": basic] }
         return [:]
     }
 
     /// Signs in once, however many requests are waiting for it.
-    private func freshToken() async throws -> String {
+    private func freshSession() async throws -> Session {
         if let signIn { return try await signIn.value }
         guard case .password(let user, let password) = login else { throw SourceError.notSignedIn }
-        let (http, url) = (http, base.endpoint("api/graphql"))
+        let (http, base) = (http, base)
+        let task = Task { () async throws -> Session in
+            // The server doesn't say which login mode it uses, so try each and see which one it accepts.
+            if let token = try await Self.token(user: user, password: password, base: base, http: http),
+               try await Self.accepts(.token(token), base: base, http: http) { return .token(token) }
+            try await Self.submitLoginForm(user: user, password: password, base: base, http: http)
+            guard try await Self.accepts(.cookie, base: base, http: http) else { throw SourceError.notSignedIn }
+            return .cookie
+        }
+        signIn = task
+        defer { signIn = nil }
+        let fresh = try await task.value
+        session = fresh
+        return fresh
+    }
+
+    private static func token(user: String, password: String, base: URL, http: HTTPClient) async throws -> String? {
+        struct Reply: Decodable { struct Login: Decodable { let accessToken: String }; let login: Login }
         let body = try jsonBody([
             "query": "mutation($u: String!, $p: String!) { login(input: {username: $u, password: $p}) { accessToken } }",
             "variables": ["u": user, "p": password],
         ] as [String: Any])
-        let task = Task {
-            struct Reply: Decodable { struct Login: Decodable { let accessToken: String }; let login: Login }
-            do {
-                return try Self.unwrap(Reply.self, await http.data(url, method: "POST", body: body)).login.accessToken
-            } catch SourceError.service { throw SourceError.notSignedIn }
-        }
-        signIn = task
-        defer { signIn = nil }
-        let token = try await task.value
-        accessToken = token
-        return token
+        do {
+            return try unwrap(Reply.self, await http.data(base.endpoint("api/graphql"), method: "POST", body: body)).login.accessToken
+        } catch SourceError.service { return nil } catch SourceError.notSignedIn { return nil }
+    }
+
+    private static func accepts(_ session: Session, base: URL, http: HTTPClient) async throws -> Bool {
+        let body = try jsonBody(["query": "{ sources { nodes { id } } }"])
+        do {
+            _ = try unwrap(Anything.self, await http.data(base.endpoint("api/graphql"), method: "POST", body: body, headers: session.headers))
+            return true
+        } catch SourceError.notSignedIn { return false }
+    }
+
+    /// Fills in the web page used by the "simple login" mode. The transport keeps the cookie it sets.
+    private static func submitLoginForm(user: String, password: String, base: URL, http: HTTPClient) async throws {
+        do {
+            let page = String(decoding: try await http.data(base.endpoint("login.html")), as: UTF8.self)
+            guard let match = page.firstMatch(of: #/name="csrf-token" value="([^"]+)"/#) else { throw SourceError.notSignedIn }
+            let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+            let form = [("user", user), ("pass", password), ("csrf-token", String(match.1))]
+                .map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: safe) ?? "")" }.joined(separator: "&")
+            // Ask to be sent back to this small page rather than the whole web interface.
+            let url = base.endpoint("login.html", [("redirect", base.endpoint("login.html").path())])
+            _ = try await http.data(url, method: "POST", body: Data(form.utf8), contentType: "application/x-www-form-urlencoded")
+        } catch SourceError.notFound { throw SourceError.notSignedIn }
     }
 
     func image(_ url: URL) async throws -> Data {
@@ -156,7 +198,7 @@ public actor SuwayomiServer {
         do {
             return try await http.data(url, headers: authorization())
         } catch SourceError.notSignedIn where canSignIn {
-            return try await http.data(url, headers: ["Authorization": "Bearer \(freshToken())"])
+            return try await http.data(url, headers: freshSession().headers)
         }
     }
 

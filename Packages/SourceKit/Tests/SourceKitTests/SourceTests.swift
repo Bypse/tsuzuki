@@ -84,7 +84,25 @@ import FoundationNetworking
         let server = SuwayomiServer(base: URL(string: "http://nas:4567")!, login: .password(user: "u", password: "p"), transport: transport)
         #expect(try await server.sources().isEmpty)
         #expect(try await server.sources().isEmpty)
-        #expect(await transport.requests.count == 4)
+        #expect(await transport.requests.count == 5)
+    }
+
+    @Test func suwayomiFallsBackToTheLoginPage() async throws {
+        let transport = FakeTransport { request, count in
+            if request.url?.path() == "/login.html" { return (200, [:], #"<input type="hidden" name="csrf-token" value="abc"/>"#) }
+            return count < 5 ? (200, [:], #"{"errors": [{"message": "Unauthorized"}]}"#) : (200, [:], #"{"data": {"sources": {"nodes": []}}}"#)
+        }
+        let server = SuwayomiServer(base: URL(string: "http://nas:4567")!, login: .password(user: "u", password: "a&b"), transport: transport)
+        #expect(try await server.sources().isEmpty)
+        let form = await transport.requests[3]
+        #expect(form.httpBody.map { String(decoding: $0, as: UTF8.self) } == "user=u&pass=a%26b&csrf-token=abc")
+        #expect(await transport.requests.last?.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func suwayomiReportsAWrongBasicLogin() async throws {
+        let transport = FakeTransport { _, _ in (404, ["WWW-Authenticate": "Basic"], "Not Found") }
+        let server = SuwayomiServer(base: URL(string: "http://nas:4567")!, login: .password(user: "u", password: "p"), transport: transport)
+        await #expect(throws: SourceError.notSignedIn) { try await server.check() }
     }
 
     @Test func suwayomiShowsUsefulErrors() async throws {

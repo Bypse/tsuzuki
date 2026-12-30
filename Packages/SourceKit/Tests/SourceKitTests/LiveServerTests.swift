@@ -1,9 +1,23 @@
 import Foundation
 import Testing
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import SourceKit
 
 private let env = ProcessInfo.processInfo.environment
 private func url(_ port: Int) -> URL { URL(string: "http://localhost:\(port)")! }
+
+/// Prints each request (never its query or headers), so a hang or failure shows where it happened.
+private struct LoggingTransport: HTTPTransport {
+    private let inner = URLSessionTransport()
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        print("→", request.httpMethod ?? "", request.url?.path() ?? "")
+        let reply = try await inner.send(request)
+        print("←", reply.1.statusCode)
+        return reply
+    }
+}
 
 /// Runs against real servers started by scripts/start-servers.sh.
 @Suite(.enabled(if: env["TEST_PASSWORD"] != nil), .serialized)
@@ -49,16 +63,16 @@ struct LiveServerTests {
 
     @Test func komga() async throws {
         for login in [ServerLogin.apiKey(env["KOMGA_KEY"]!), .password(user: env["TEST_EMAIL"]!, password: env["TEST_PASSWORD"]!)] {
-            let source = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: login)
+            let source = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: login, transport: LoggingTransport())
             try await source.check()
             try await exercise(source)
         }
-        let wrong = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: .apiKey("wrong"))
+        let wrong = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: .apiKey("wrong"), transport: LoggingTransport())
         await #expect(throws: SourceError.notSignedIn) { try await wrong.check() }
     }
 
     @Test func komgaFilters() async throws {
-        let source = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: .apiKey(env["KOMGA_KEY"]!))
+        let source = KomgaSource(id: .init(rawValue: "k"), name: "Komga", base: url(25600), login: .apiKey(env["KOMGA_KEY"]!), transport: LoggingTransport())
         var filters = try await source.filters()
         let read = try #require(filters.firstIndex { $0.id == "read" })
         guard case .select(let options, _) = filters[read].control else { Issue.record("Not a menu"); return }
@@ -73,29 +87,29 @@ struct LiveServerTests {
     }
 
     @Test func kavita() async throws {
-        let source = KavitaSource(id: .init(rawValue: "v"), name: "Kavita", base: url(5000), apiKey: env["KAVITA_KEY"]!)
+        let source = KavitaSource(id: .init(rawValue: "v"), name: "Kavita", base: url(5000), apiKey: env["KAVITA_KEY"]!, transport: LoggingTransport())
         try await source.check()
         try await exercise(source)
-        let wrong = KavitaSource(id: .init(rawValue: "v"), name: "Kavita", base: url(5000), apiKey: "wrong")
+        let wrong = KavitaSource(id: .init(rawValue: "v"), name: "Kavita", base: url(5000), apiKey: "wrong", transport: LoggingTransport())
         await #expect(throws: SourceError.notSignedIn) { try await wrong.check() }
     }
 
     @Test func suwayomi() async throws {
-        let server = SuwayomiServer(base: url(4567), login: login)
+        let server = SuwayomiServer(base: url(4567), login: login, transport: LoggingTransport())
         let info = try #require(try await server.sources().first { $0.id == "0" })
         try await exercise(SuwayomiSource(id: .init(rawValue: "s"), info: info, server: server))
         #expect(try await server.stores().isEmpty)
         await #expect(throws: (any Error).self) { try await server.addStore("http://localhost:1/index.min.json") }
-        await #expect(throws: SourceError.notSignedIn) { try await SuwayomiServer(base: url(4567), login: .none).check() }
+        await #expect(throws: SourceError.notSignedIn) { try await SuwayomiServer(base: url(4567), login: .none, transport: LoggingTransport()).check() }
         await #expect(throws: SourceError.notSignedIn) {
-            try await SuwayomiServer(base: url(4567), login: .password(user: "tester", password: "wrong")).check()
+            try await SuwayomiServer(base: url(4567), login: .password(user: "tester", password: "wrong"), transport: LoggingTransport()).check()
         }
     }
 
     @Test(arguments: [4568, 4569]) func suwayomiOtherSignIns(port: Int) async throws {
-        try await SuwayomiServer(base: url(port), login: login).check()
+        try await SuwayomiServer(base: url(port), login: login, transport: LoggingTransport()).check()
         await #expect(throws: SourceError.notSignedIn) {
-            try await SuwayomiServer(base: url(port), login: .password(user: "tester", password: "wrong")).check()
+            try await SuwayomiServer(base: url(port), login: .password(user: "tester", password: "wrong"), transport: LoggingTransport()).check()
         }
     }
 }

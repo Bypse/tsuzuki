@@ -8,12 +8,14 @@ public final class KavitaSource: MangaSource {
 
     private static let pageSize = 30
     private let base: URL
+    private let apiKey: String
     private let http: HTTPClient
 
     public init(id: SourceID, name: String, base: URL, apiKey: String, transport: any HTTPTransport = URLSessionTransport()) {
         self.id = id
         self.name = name
         self.base = base
+        self.apiKey = apiKey
         http = HTTPClient(transport: transport, headers: ["x-api-key": apiKey])
     }
 
@@ -120,7 +122,9 @@ public final class KavitaSource: MangaSource {
 
     public func imageData(_ image: ImageRef) async throws -> Data {
         guard image.url.sharesOrigin(with: base) else { throw SourceError.forbidden }
-        return try await http.data(image.url)
+        // Page images need the key in the address as well. It's added here so it's never stored with the page list.
+        let url = image.chapterID == nil ? image.url : image.url.appending(queryItems: [URLQueryItem(name: "apiKey", value: apiKey)])
+        return try await http.data(url)
     }
 
     public func setProgress(_ progress: ReadProgress, chapterID: String, mangaID: String) async throws {

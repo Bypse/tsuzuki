@@ -61,7 +61,9 @@ public struct HTTPClient: Sendable {
                 return data
             case 401: throw SourceError.notSignedIn
             case 403: throw SourceError.forbidden
-            case 404: throw SourceError.notFound
+            case 404:
+                // Suwayomi answers a wrong basic login with 404, but still asks for one.
+                throw response.value(forHTTPHeaderField: "WWW-Authenticate") == nil ? SourceError.notFound : .notSignedIn
             case 429:
                 let wait = Self.retryDelay(response)
                 await limiter?.pause(for: .seconds(wait ?? 5))
