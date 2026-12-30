@@ -256,7 +256,7 @@ struct ServersScreen: View {
                             Label {
                                 VStack(alignment: .leading) {
                                     Text(server.name).foregroundStyle(Color.primary)
-                                    Text(server.url.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(server.url.absoluteString).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                                 }
                             } icon: { Image(systemName: server.kind.symbol) }
                         }
@@ -283,7 +283,7 @@ struct ServersScreen: View {
             Label {
                 VStack(alignment: .leading) {
                     Text(kind.name).foregroundStyle(Color.primary)
-                    Text(caption).font(.caption).foregroundStyle(.secondary)
+                    Text(caption).font(.caption).foregroundStyle(Color.secondary)
                 }
             } icon: { Image(systemName: kind.symbol) }
         }

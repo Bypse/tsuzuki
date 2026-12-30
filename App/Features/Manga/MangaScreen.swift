@@ -16,6 +16,7 @@ struct ChapterFilter: Equatable {
 struct MangaScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     let route: MangaRoute
 
@@ -283,6 +284,8 @@ struct MangaScreen: View {
                         }
                     }
                 }
+                // Cover colors are bright in dark mode, where white text would be hard to read.
+                .foregroundStyle(colorScheme == .dark ? Color.black : .white)
                 .lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
                 .accessibilityElement(children: .combine)
             }
