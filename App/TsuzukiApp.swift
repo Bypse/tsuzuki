@@ -60,8 +60,10 @@ struct RootView: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(app.preferences.accent.color)
         .overlay(alignment: .top) { NoticeView() }
-        .overlay { if app.lock.isLocked || (app.preferences.appLock && phase != .active) { LockedView() } }
         .preferredColorScheme(app.preferences.theme.colorScheme)
+        .onChange(of: app.lock.isLocked || (app.preferences.appLock && phase != .active), initial: true) { _, isCovered in
+            LockWindow.shared.show(isCovered, app: app)
+        }
         .observing($updates) { try LibraryStore.unseenUpdates($0) }
     }
 }
@@ -88,6 +90,32 @@ private struct NoticeView: View {
             }
         }
         .animation(.snappy, value: app.notice)
+    }
+}
+
+/// Covers the whole app, including sheets and the reader, which an overlay would sit behind.
+@MainActor
+private final class LockWindow {
+    static let shared = LockWindow()
+    private var window: UIWindow?
+
+    func show(_ isShown: Bool, app: AppModel) {
+        guard isShown else {
+            window?.isHidden = true
+            window = nil
+            return
+        }
+        guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let new = UIWindow(windowScene: scene)
+        new.windowLevel = .alert + 1
+        new.overrideUserInterfaceStyle = switch app.preferences.theme {
+        case .system: .unspecified
+        case .light: .light
+        case .dark, .black: .dark
+        }
+        new.rootViewController = UIHostingController(rootView: LockedView().environment(app))
+        new.makeKeyAndVisible()
+        window = new
     }
 }
 

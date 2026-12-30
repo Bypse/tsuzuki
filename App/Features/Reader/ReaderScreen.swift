@@ -69,11 +69,6 @@ private struct ReaderContent: View {
         .onChange(of: phase) { _, phase in
             if phase == .background { model.endSession() } else if phase == .active { model.resumeSession() }
         }
-        .overlay { if app.lock.isLocked { Rectangle().fill(.black).ignoresSafeArea().overlay { unlock } } }
-    }
-
-    private var unlock: some View {
-        Button("Unlock", systemImage: "lock.fill") { Task { await app.lock.unlock() } }.buttonStyle(.glassProminent).controlSize(.large)
     }
 
     @ViewBuilder
