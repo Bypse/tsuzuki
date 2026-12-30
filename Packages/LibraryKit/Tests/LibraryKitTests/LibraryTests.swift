@@ -133,7 +133,7 @@ private let start = Date(timeIntervalSince1970: 1_700_000_000)
 
     @Test func backupSurvivesARoundTrip() async throws {
         let manga = try await addManga([info(2), info(1)])
-        let category = Category(name: "Favorites", position: 0)
+        let category = LibraryCategory(name: "Favorites", position: 0)
         try await store.saveCategories([category])
         try await store.setCategories([category.id], for: [manga.id])
         try await store.saveProgress(chapterID: "mangadex|1.0A", page: 5, isFinished: false, pageCount: 9, needsSync: false, now: start)

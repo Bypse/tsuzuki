@@ -1,0 +1,24 @@
+name: Tests
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  packages:
+    name: ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [SourceKit, LibraryKit]
+    steps:
+      - uses: actions/checkout@v5
+      - run: apt-get update -qq && apt-get install -y -qq libsqlite3-dev
+      - run: swift test --package-path Packages/${{ matrix.package }}

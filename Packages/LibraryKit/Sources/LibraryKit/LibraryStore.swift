@@ -1,4 +1,6 @@
 import Foundation
+@_exported import struct GRDB.AsyncValueObservation
+@_exported import class GRDB.Database
 import GRDB
 import SourceKit
 
@@ -218,6 +220,10 @@ public final class LibraryStore: Sendable {
         }
     }
 
+    public static func savedIDs(_ db: Database) throws -> Set<String> {
+        try String.fetchSet(db, sql: "SELECT id FROM manga WHERE inLibrary")
+    }
+
     public static func sort(_ items: [LibraryItem], by sort: LibrarySort, ascending: Bool) -> [LibraryItem] {
         func byTitle(_ a: LibraryItem, _ b: LibraryItem) -> Bool {
             a.manga.title.localizedStandardCompare(b.manga.title) == .orderedAscending
@@ -239,16 +245,16 @@ public final class LibraryStore: Sendable {
 
     // MARK: Categories
 
-    public static func categories(_ db: Database) throws -> [Category] { try Category.order(Column("position")).fetchAll(db) }
+    public static func categories(_ db: Database) throws -> [LibraryCategory] { try LibraryCategory.order(Column("position")).fetchAll(db) }
 
-    /// Category identifiers for each manga.
+    /// LibraryCategory identifiers for each manga.
     public static func memberships(_ db: Database) throws -> [String: Set<String>] {
         try MangaCategory.fetchAll(db).reduce(into: [:]) { $0[$1.mangaID, default: []].insert($1.categoryID) }
     }
 
-    public func saveCategories(_ categories: [Category]) async throws {
+    public func saveCategories(_ categories: [LibraryCategory]) async throws {
         try await database.write { db in
-            try Category.filter(!categories.map(\.id).contains(Column("id"))).deleteAll(db)
+            try LibraryCategory.filter(!categories.map(\.id).contains(Column("id"))).deleteAll(db)
             for (index, var category) in categories.enumerated() {
                 category.position = index
                 try category.save(db)
@@ -348,6 +354,14 @@ public final class LibraryStore: Sendable {
         try feed(db, where: "manga.inLibrary AND chapter.foundAt IS NOT NULL ORDER BY chapter.foundAt DESC, chapter.position", limit: limit)
     }
 
+    /// New chapters that haven't been read, from the last two weeks.
+    public static func unseenUpdates(_ db: Database, now: Date = Date()) throws -> Int {
+        try Int.fetchOne(db, sql: """
+            SELECT COUNT(*) FROM chapter JOIN manga ON manga.id = chapter.mangaID
+            WHERE manga.inLibrary AND NOT chapter.isRead AND chapter.foundAt > ?
+            """, arguments: [now.addingTimeInterval(-14 * 86400)]) ?? 0
+    }
+
     /// The latest chapter read in each manga.
     public static func history(_ db: Database, limit: Int = 300) throws -> [FeedItem] {
         try feed(db, where: """
@@ -434,6 +448,10 @@ public final class LibraryStore: Sendable {
             """, limit: 2000)
     }
 
+    public static func savedDownloads(_ db: Database) throws -> [FeedItem] {
+        try feed(db, where: "chapter.id IN (SELECT chapterID FROM download WHERE state = 'done') ORDER BY manga.title, chapter.position", limit: 100_000)
+    }
+
     /// Claims the next queued chapter.
     public func startNextDownload() async throws -> Download? {
         try await database.write { db in
@@ -479,4 +497,15 @@ public final class LibraryStore: Sendable {
     public func save(_ server: Server) async throws { try await database.write { try server.save($0) } }
 
     public func deleteServer(_ id: String) async throws { _ = try await database.write { try Server.deleteOne($0, key: id) } }
+}
+
+public extension LibraryStore {
+    /// Delivers the result now and again after every change that affects it.
+    func observe<T: Sendable>(_ fetch: @escaping @Sendable (Database) throws -> T) -> AsyncValueObservation<T> {
+        ValueObservation.tracking(fetch).values(in: database)
+    }
+
+    func read<T: Sendable>(_ fetch: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await database.read(fetch)
+    }
 }

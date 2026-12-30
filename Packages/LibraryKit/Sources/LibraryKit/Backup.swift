@@ -9,7 +9,7 @@ public struct Backup: Codable, Sendable {
     public var createdAt: Date
     public var manga: [Manga]
     public var chapters: [Chapter]
-    public var categories: [Category]
+    public var categories: [LibraryCategory]
     public var memberships: [String: Set<String>]
     public var sessions: [ReadingSession]
     public var servers: [Server]
@@ -59,7 +59,7 @@ public extension LibraryStore {
     func restore(_ backup: Backup) async throws {
         try await database.write { db in
             for server in backup.servers where try !Server.exists(db, key: server.id) { try server.insert(db) }
-            for category in backup.categories where try !Category.exists(db, key: category.id) { try category.insert(db) }
+            for category in backup.categories where try !LibraryCategory.exists(db, key: category.id) { try category.insert(db) }
             for saved in backup.manga {
                 guard var known = try Manga.fetchOne(db, key: saved.id) else { try saved.insert(db); continue }
                 known.inLibrary = known.inLibrary || saved.inLibrary
@@ -84,7 +84,7 @@ public extension LibraryStore {
                 try known.update(db)
             }
             for (manga, categories) in backup.memberships where try Manga.exists(db, key: manga) {
-                for category in categories where try Category.exists(db, key: category) {
+                for category in categories where try LibraryCategory.exists(db, key: category) {
                     try MangaCategory(mangaID: manga, categoryID: category).save(db)
                 }
             }

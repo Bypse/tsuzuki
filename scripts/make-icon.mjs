@@ -1,9 +1,12 @@
 // Draws the app icon (no dependencies): two manga pages and a "continue" arrow.
 import { deflateSync } from 'node:zlib';
-import { writeFileSync } from 'node:fs';
-const S = 1024;
+import { mkdirSync, writeFileSync } from 'node:fs';
+const cream = [255, 250, 244];
 const variants = {
-  AppIcon: { a: [255, 94, 98], b: [92, 37, 141], page: [255, 250, 244], ink: [44, 18, 66] },
+  AppIcon: { a: [255, 94, 98], b: [92, 37, 141], page: cream, ink: [44, 18, 66] },
+  AppIconInk: { a: [58, 58, 62], b: [10, 10, 12], page: [255, 255, 255], ink: [14, 14, 16] },
+  AppIconOcean: { a: [62, 198, 224], b: [22, 52, 140], page: [246, 252, 255], ink: [12, 34, 84] },
+  AppIconMatcha: { a: [176, 206, 98], b: [24, 88, 68], page: [252, 253, 242], ink: [16, 54, 42] },
 };
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const mix = (p, q, t) => p.map((v, i) => v + (q[i] - v) * t);
@@ -29,14 +32,16 @@ function chunk(type, data) {
   out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length);
   return out;
 }
-for (const [name, v] of Object.entries(variants)) {
+const SIZE = 1024;
+function render(v, S) {
   const raw = Buffer.alloc((S * 3 + 1) * S);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    let col = mix(v.a, v.b, clamp((x * 0.45 + y) / (S * 1.35)));
+  for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+    const x = (px * SIZE) / S, y = (py * SIZE) / S;
+    let col = mix(v.a, v.b, clamp((x * 0.45 + y) / (SIZE * 1.35)));
     // Halftone dots fading in toward the bottom-left corner.
     const g = 44, ox = (Math.floor(y / g) % 2) * g / 2;
     const gx = ((x + ox) % g) - g / 2, gy = (y % g) - g / 2;
-    const fade = clamp((y - x * 0.6) / S);
+    const fade = clamp((y - x * 0.6) / SIZE);
     col = mix(col, [255, 255, 255], cov(Math.hypot(gx, gy) - 17 * fade) * 0.16);
     col = mix(col, v.ink, cov((box(x, y, 540, 548, 236, 312, 44, 9)) / 26) * 0.28);
     col = mix(col, mix(v.page, v.a, 0.38), cov(box(x, y, 566, 500, 232, 308, 44, 9)));
@@ -44,12 +49,21 @@ for (const [name, v] of Object.entries(variants)) {
     const arrow = Math.min(
       segment(x, y, 352, 528, 588, 508, 27), segment(x, y, 588, 508, 500, 420, 27), segment(x, y, 588, 508, 516, 608, 27));
     col = mix(col, v.ink, cov(arrow));
-    const o = y * (S * 3 + 1) + 1 + x * 3;
+    const o = py * (S * 3 + 1) + 1 + px * 3;
     raw[o] = col[0]; raw[o + 1] = col[1]; raw[o + 2] = col[2];
   }
   const head = Buffer.alloc(13); head.writeUInt32BE(S, 0); head.writeUInt32BE(S, 4); head[8] = 8; head[9] = 2;
-  const dir = `App/Resources/Assets.xcassets/${name}.appiconset`;
-  writeFileSync(`${dir}/icon.png`, Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]));
-  writeFileSync(`${dir}/Contents.json`, JSON.stringify({ images: [{ filename: 'icon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }], info: { author: 'xcode', version: 1 } }, null, 2));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+const info = { author: 'xcode', version: 1 };
+const assets = 'App/Resources/Assets.xcassets';
+for (const [name, v] of Object.entries(variants)) {
+  const save = (dir, png, images) => {
+    mkdirSync(`${assets}/${dir}`, { recursive: true });
+    writeFileSync(`${assets}/${dir}/icon.png`, png);
+    writeFileSync(`${assets}/${dir}/Contents.json`, JSON.stringify({ images, info }, null, 2));
+  };
+  save(`${name}.appiconset`, render(v, SIZE), [{ filename: 'icon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }]);
+  save(`${name}Preview.imageset`, render(v, 264), [{ filename: 'icon.png', idiom: 'universal', scale: '3x' }]);
 }

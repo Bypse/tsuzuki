@@ -111,7 +111,7 @@ public struct Chapter: Codable, Hashable, Sendable, Identifiable, FetchableRecor
     public var isStarted: Bool { !isRead && lastPage > 0 }
 }
 
-public struct Category: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
+public struct LibraryCategory: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "category"
     public var id: String
     public var name: String

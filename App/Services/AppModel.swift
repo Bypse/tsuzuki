@@ -1,0 +1,243 @@
+import Foundation
+import LibraryKit
+import Observation
+import SourceKit
+import SwiftUI
+
+/// Shared state and services for the whole app.
+@MainActor @Observable
+final class AppModel {
+    let store: LibraryStore
+    let images: ImagePipeline
+    let lock = AppLock()
+    @ObservationIgnored private(set) lazy var downloads = Downloader(app: self)
+    @ObservationIgnored private(set) lazy var updater = LibraryUpdater(app: self)
+    @ObservationIgnored private(set) lazy var tracker = AniList(app: self)
+
+    var preferences: Preferences {
+        didSet {
+            guard preferences != oldValue else { return }
+            if savesPreferences { preferences.save() }
+            if preferences.mangaDex != oldValue.mangaDex { rebuildSources() }
+        }
+    }
+
+    private(set) var servers: [Server] = []
+    private(set) var sources: [any MangaSource] = []
+    @ObservationIgnored private var sourcesByID: [SourceID: any MangaSource] = [:]
+    @ObservationIgnored private var suwayomi: [String: SuwayomiServer] = [:]
+    @ObservationIgnored private let savesPreferences: Bool
+    @ObservationIgnored private let extraSources: [any MangaSource]
+    @ObservationIgnored private var isSyncing = false
+
+    /// A short message shown over the current screen.
+    var notice: Notice?
+
+    struct Notice: Identifiable, Equatable {
+        let id = UUID()
+        let text: String
+        let symbol: String
+    }
+
+    init(store: LibraryStore, preferences: Preferences = .load(), images: ImagePipeline = ImagePipeline(),
+         savesPreferences: Bool = true, extraSources: [any MangaSource] = []) {
+        self.store = store
+        self.preferences = preferences
+        self.images = images
+        self.savesPreferences = savesPreferences
+        self.extraSources = extraSources
+        rebuildSources()
+    }
+
+    /// Opens the saved library. If it can't be opened it is set aside, never deleted.
+    static func live() -> AppModel {
+        let file = URL.applicationSupportDirectory.appending(path: "Library/library.sqlite")
+        do {
+            return AppModel(store: try .onDisk(at: file))
+        } catch {
+            let folder = file.deletingLastPathComponent()
+            let aside = URL.applicationSupportDirectory.appending(path: "Library damaged \(Int(Date().timeIntervalSince1970))")
+            try? FileManager.default.moveItem(at: folder, to: aside)
+            guard let store = (try? LibraryStore.onDisk(at: file)) ?? (try? LibraryStore.inMemory()) else {
+                fatalError("No database could be opened: \(error)")
+            }
+            let app = AppModel(store: store)
+            app.notice = Notice(text: "Your library couldn't be opened, so Tsuzuki started a new one. The old file was kept.",
+                                symbol: "exclamationmark.triangle.fill")
+            return app
+        }
+    }
+
+    func start() async {
+        await images.trim()
+        try? await store.requeueInterruptedDownloads()
+        downloads.resume()
+        await syncProgress()
+        do {
+            for try await servers in store.observe(LibraryStore.servers) where servers != self.servers {
+                self.servers = servers
+                rebuildSources()
+            }
+        } catch { show(error) }
+    }
+
+    func show(_ text: String, symbol: String = "checkmark.circle.fill") { notice = Notice(text: text, symbol: symbol) }
+
+    func show(_ error: any Error) {
+        guard !error.isCancellation else { return }
+        notice = Notice(text: error.explanation, symbol: "exclamationmark.triangle.fill")
+    }
+
+    // MARK: Sources
+
+    func source(_ id: SourceID) -> (any MangaSource)? { sourcesByID[id] }
+
+    func sourceName(_ id: SourceID) -> String { source(id)?.name ?? "Unavailable source" }
+
+    func suwayomiServer(_ server: Server) -> SuwayomiServer? { suwayomi[server.id] }
+
+    static func login(for serverID: String) -> ServerLogin { Keychain.get(ServerLogin.self, for: "server.\(serverID)") ?? .none }
+
+    private func rebuildSources() {
+        var result: [any MangaSource] = extraSources + [MangaDexSource(options: preferences.mangaDex)]
+        suwayomi = [:]
+        for server in servers {
+            let login = Self.login(for: server.id)
+            switch server.kind {
+            case .mangaDex: break
+            case .komga:
+                result.append(KomgaSource(id: SourceID(rawValue: "komga:\(server.id)"), name: server.name, base: server.url, login: login))
+            case .kavita:
+                guard case .apiKey(let key) = login else { continue }
+                result.append(KavitaSource(id: SourceID(rawValue: "kavita:\(server.id)"), name: server.name, base: server.url, apiKey: key))
+            case .suwayomi:
+                let client = SuwayomiServer(base: server.url, login: login)
+                suwayomi[server.id] = client
+                result += server.sources.map {
+                    SuwayomiSource(id: SourceID(rawValue: "suwayomi:\(server.id):\($0.id)"), info: $0, server: client)
+                }
+            }
+        }
+        sources = result
+        sourcesByID = Dictionary(result.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Tests the connection, then saves the server and its sign-in.
+    func addServer(kind: SourceKind, name: String, url: URL, login: ServerLogin, replacing old: Server? = nil) async throws {
+        var server = Server(id: old?.id ?? UUID().uuidString, kind: kind, name: name, url: url, position: old?.position ?? servers.count)
+        let id = SourceID(rawValue: "check")
+        switch kind {
+        case .mangaDex: return
+        case .komga: try await KomgaSource(id: id, name: name, base: url, login: login).check()
+        case .kavita:
+            guard case .apiKey(let key) = login else { throw SourceError.notSignedIn }
+            try await KavitaSource(id: id, name: name, base: url, apiKey: key).check()
+        case .suwayomi: server.sources = try await SuwayomiServer(base: url, login: login).sources()
+        }
+        guard Keychain.set(login, for: "server.\(server.id)") else {
+            throw SourceError.service("The sign-in couldn't be saved to the Keychain.")
+        }
+        try await store.save(server)
+        if let index = servers.firstIndex(where: { $0.id == server.id }) { servers[index] = server } else { servers.append(server) }
+        rebuildSources()
+    }
+
+    func removeServer(_ server: Server) async {
+        do {
+            try await store.deleteServer(server.id)
+            Keychain.remove("server.\(server.id)")
+            servers.removeAll { $0.id == server.id }
+            rebuildSources()
+        } catch { show(error) }
+    }
+
+    /// Picks up extensions that were installed or removed on a Suwayomi server.
+    func reloadSources(of server: Server) async throws {
+        guard let client = suwayomi[server.id] else { return }
+        var updated = server
+        updated.sources = try await client.sources()
+        guard updated.sources != server.sources else { return }
+        try await store.save(updated)
+    }
+
+    // MARK: Reading
+
+    func refresh(_ manga: Manga) async throws {
+        guard let source = source(manga.source) else { throw SourceError.service("The source for this manga is no longer set up.") }
+        async let details = source.details(mangaID: manga.remoteID)
+        async let chapters = source.chapters(mangaID: manga.remoteID)
+        try await store.refresh(manga.id, details: details, chapters: chapters)
+    }
+
+    func pages(of chapter: Chapter, in manga: Manga) async throws -> [ImageRef] {
+        if let saved = downloads.savedPages(chapter) { return saved }
+        guard let source = source(manga.source) else { throw SourceError.service("The source for this manga is no longer set up.") }
+        return try await source.pages(chapterID: chapter.remoteID)
+    }
+
+    func saveProgress(_ chapter: Chapter, in manga: Manga, page: Int, isFinished: Bool, pageCount: Int) async {
+        guard !preferences.incognito else { return }
+        do {
+            try await store.saveProgress(chapterID: chapter.id, page: page, isFinished: isFinished, pageCount: pageCount,
+                                         needsSync: source(manga.source)?.syncsProgress ?? false)
+        } catch { show(error) }
+    }
+
+    /// Called when someone leaves a chapter.
+    func finishedReading(_ chapter: Chapter, in manga: Manga, isFinished: Bool) async {
+        guard !preferences.incognito else { return }
+        await syncProgress()
+        guard isFinished else { return }
+        if let number = chapter.number { await tracker.report(manga, chapter: number) }
+        if preferences.deletesAfterReading { await downloads.remove([chapter]) }
+    }
+
+    func setRead(_ isRead: Bool, _ chapters: [Chapter], in manga: Manga) async {
+        do {
+            try await store.setRead(isRead, chapters: chapters.map(\.id), needsSync: source(manga.source)?.syncsProgress ?? false)
+            await syncProgress()
+        } catch { show(error) }
+    }
+
+    /// Sends progress that servers haven't received yet. Failures stay queued for next time.
+    func syncProgress() async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        guard let pending = try? await store.chaptersNeedingSync() else { return }
+        for (mangaID, chapters) in Dictionary(grouping: pending, by: \.mangaID) {
+            guard let manga = try? await store.manga(mangaID), let source = source(manga.source) else { continue }
+            do {
+                let started = chapters.filter(\.isStarted)
+                for chapter in started {
+                    try await source.setProgress(ReadProgress(page: chapter.lastPage, isCompleted: false), chapterID: chapter.remoteID, mangaID: manga.remoteID)
+                    try await store.markSynced(chapter)
+                }
+                for isRead in [true, false] {
+                    let group = chapters.filter { !$0.isStarted && $0.isRead == isRead }
+                    guard !group.isEmpty else { continue }
+                    try await source.setRead(isRead, chapterIDs: group.map(\.remoteID), mangaID: manga.remoteID)
+                    for chapter in group { try await store.markSynced(chapter) }
+                }
+            } catch { continue }
+        }
+    }
+}
+
+extension Error {
+    var isCancellation: Bool { self is CancellationError || (self as? URLError)?.code == .cancelled }
+
+    /// Plain wording for problems people can act on.
+    var explanation: String {
+        guard let error = self as? URLError else { return localizedDescription }
+        return switch error.code {
+        case .notConnectedToInternet, .dataNotAllowed: "You're offline. Downloaded chapters still work."
+        case .timedOut: "The server took too long to answer."
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: "Tsuzuki couldn't reach the server. Check that it's on and the address is right."
+        case .networkConnectionLost: "The connection dropped. Try again."
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot:
+            "The server's security certificate isn't trusted."
+        default: error.localizedDescription
+        }
+    }
+}

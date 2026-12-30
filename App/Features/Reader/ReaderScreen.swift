@@ -1,0 +1,287 @@
+import LibraryKit
+import SourceKit
+import SwiftUI
+
+struct ReaderScreen: View {
+    @Environment(AppModel.self) private var app
+    let request: ReaderRequest
+    @State private var model: ReaderModel?
+
+    var body: some View {
+        ZStack {
+            if let model { ReaderContent(model: model) } else { Color.black.ignoresSafeArea() }
+        }
+        .task {
+            guard model == nil else { return }
+            let model = ReaderModel(request: request, app: app)
+            self.model = model
+            await model.start()
+        }
+    }
+}
+
+private struct ReaderContent: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    let model: ReaderModel
+
+    @State private var showsControls = true
+    @State private var showsSettings = false
+    @State private var showsChapters = false
+    @State private var sliderPage: Double?
+
+    private var app: AppModel { model.app }
+    private var controlsVisible: Bool { showsControls || voiceOver || model.problem != nil }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            ZStack {
+                Color(uiColor: app.preferences.readerBackground.color).ignoresSafeArea()
+                pages.ignoresSafeArea()
+                filters
+                if let problem = model.problem {
+                    ProblemView(error: problem) { Task { await model.start() } }
+                        .environment(\.colorScheme, app.preferences.readerBackground == .white ? .light : .dark)
+                } else if model.segments.isEmpty { ProgressView().controlSize(.large).tint(.gray) }
+                if !controlsVisible, app.preferences.showsPageNumber, model.pageCount > 0 { pageNumber }
+            }
+            .onChange(of: size, initial: true) {
+                model.maxWidth = Int(min(2600, max(size.width, size.height * 0.75) * scale * 1.3))
+                model.usesSpreads = model.settings.twoPagesInLandscape && size.width > size.height * 1.1
+            }
+            .onChange(of: model.settings.twoPagesInLandscape) { _, on in model.usesSpreads = on && size.width > size.height * 1.1 }
+        }
+        .overlay(alignment: .top) { if controlsVisible { topBar.transition(.move(edge: .top).combined(with: .opacity)) } }
+        .overlay(alignment: .bottom) { if controlsVisible, model.problem == nil { bottomBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
+        .statusBarHidden(!controlsVisible)
+        .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
+        .tint(app.preferences.accent.color)
+        .sheet(isPresented: $showsSettings) { ReaderSettingsSheet(model: model) }
+        .sheet(isPresented: $showsChapters) { chapterList }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = app.preferences.keepsScreenOn }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            model.endSession()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { model.endSession() } else if phase == .active { model.resumeSession() }
+        }
+        .overlay { if app.lock.isLocked { Rectangle().fill(.black).ignoresSafeArea().overlay { unlock } } }
+    }
+
+    private var unlock: some View {
+        Button("Unlock", systemImage: "lock.fill") { Task { await app.lock.unlock() } }.buttonStyle(.glassProminent).controlSize(.large)
+    }
+
+    @ViewBuilder
+    private var pages: some View {
+        if !model.segments.isEmpty {
+            switch model.direction {
+            case .webtoon: WebtoonReader(model: model, onTap: tapped)
+            default: PagedReader(model: model, onTap: tapped).id(model.direction)
+            }
+        }
+    }
+
+    private var filters: some View {
+        ZStack {
+            Color.orange.opacity(app.preferences.warmth * 0.35).blendMode(.multiply)
+            Color.black.opacity(app.preferences.dimming)
+        }
+        .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func tapped(_ action: TapAction) {
+        withAnimation(.snappy(duration: 0.25)) { showsControls = action == .menu ? !showsControls : false }
+    }
+
+    private var pageNumber: some View {
+        Text("\(model.currentPage + 1) / \(model.pageCount)").font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+            .padding(.horizontal, 9).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule)
+            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 4)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    // MARK: Bars
+
+    private var topBar: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                circle("Close", "xmark") { dismiss() }
+                Button { showsChapters = true } label: {
+                    VStack(spacing: 1) {
+                        Text(model.manga.title).font(.subheadline.weight(.semibold))
+                        Text(model.chapter(model.currentChapterID)?.name ?? " ").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46).contentShape(.capsule)
+                }
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityHint("Shows all chapters")
+                let isBookmarked = model.chapter(model.currentChapterID)?.isBookmarked == true
+                circle(isBookmarked ? "Remove Bookmark" : "Bookmark Chapter", isBookmarked ? "bookmark.fill" : "bookmark") { model.toggleBookmark() }
+                circle("Reader Settings", "textformat.size") { showsSettings = true }
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 6).frame(maxWidth: 760)
+    }
+
+    private func circle(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: symbol, action: action).labelStyle(.iconOnly).font(.body.weight(.semibold))
+            .frame(width: 46, height: 46).contentShape(.circle).buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
+    }
+
+    private var bottomBar: some View {
+        let isReversed = model.direction == .rightToLeft
+        let last = Double(max(1, model.pageCount - 1))
+        let page = Int(sliderPage ?? Double(model.currentPage))
+        return VStack(spacing: 10) {
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    chapterButton(forward: false)
+                    HStack(spacing: 12) {
+                        Text("\(page + 1)").frame(minWidth: 24)
+                        Slider(value: Binding(get: { sliderPage ?? Double(model.currentPage) }, set: { sliderPage = $0 }), in: 0...last, step: 1) {
+                            Text("Page")
+                        } onEditingChanged: { editing in
+                            if !editing, let value = sliderPage {
+                                model.jump(to: Int(value))
+                                sliderPage = nil
+                            }
+                        }
+                        .accessibilityValue("Page \(page + 1) of \(model.pageCount)")
+                        Text("\(model.pageCount)").frame(minWidth: 24)
+                    }
+                    .font(.footnote.weight(.semibold)).monospacedDigit()
+                    .padding(.horizontal, 14).frame(height: 50).glassEffect(.regular, in: .capsule)
+                    // The numbers must read normally even though the track runs the other way.
+                    chapterButton(forward: true)
+                }
+                .environment(\.layoutDirection, isReversed ? .rightToLeft : .leftToRight)
+            }
+        }
+        .disabled(model.pageCount == 0)
+        .padding(.horizontal, 14).padding(.bottom, 6).frame(maxWidth: 760)
+    }
+
+    private func chapterButton(forward: Bool) -> some View {
+        let chapter = model.neighbor(of: model.currentChapterID, forward: forward)
+        return circle(forward ? "Next Chapter" : "Previous Chapter", forward ? "forward.end.fill" : "backward.end.fill") {
+            if let chapter { Task { await model.open(chapter) } }
+        }
+        .disabled(chapter == nil).opacity(chapter == nil ? 0.4 : 1)
+    }
+
+    private var chapterList: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List(model.chapters.filter { $0.externalURL == nil }) { chapter in
+                    Button {
+                        showsChapters = false
+                        if chapter.id != model.currentChapterID { Task { await model.open(chapter) } }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(chapter.name).fontWeight(chapter.id == model.currentChapterID ? .bold : .regular)
+                                if let caption = chapter.subtitle ?? chapter.scanGroup { Text(caption).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            Spacer()
+                            if chapter.id == model.currentChapterID { Image(systemName: "book.fill").foregroundStyle(.tint) }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).id(chapter.id)
+                }
+                .onAppear { proxy.scrollTo(model.currentChapterID, anchor: .center) }
+            }
+            .navigationTitle("Chapters").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { showsChapters = false } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct ReaderSettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var model: ReaderModel
+
+    var body: some View {
+        @Bindable var app = model.app
+        NavigationStack {
+            Form {
+                Section {
+                    ReaderSettingsFields(settings: $model.settings, suggested: model.manga.suggestedDirection)
+                    Toggle("Only for this manga", isOn: Binding(get: { model.hasOwnSettings }, set: { model.setOwnSettings($0) }))
+                } footer: {
+                    Text(model.hasOwnSettings ? "These choices apply to \(model.manga.title) only." : "These choices apply to all manga without their own settings.")
+                }
+                Section("Screen") { ReaderScreenFields(preferences: $app.preferences) }
+            }
+            .navigationTitle("Reader").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+    }
+}
+
+extension ReadingDirection {
+    var name: String {
+        switch self {
+        case .rightToLeft: "Right to left"
+        case .leftToRight: "Left to right"
+        case .vertical: "Vertical pages"
+        case .webtoon: "Webtoon"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .rightToLeft: "arrow.left.square"
+        case .leftToRight: "arrow.right.square"
+        case .vertical: "arrow.down.square"
+        case .webtoon: "scroll"
+        }
+    }
+}
+
+struct ReaderSettingsFields: View {
+    @Binding var settings: ReaderSettings
+    var suggested: ReadingDirection?
+
+    var body: some View {
+        Picker("Reading direction", selection: $settings.direction) {
+            Text(suggested.map { "Automatic (\($0.name.lowercased()))" } ?? "Automatic").tag(ReadingDirection?.none)
+            ForEach([ReadingDirection.rightToLeft, .leftToRight, .vertical, .webtoon], id: \.self) {
+                Label($0.name, systemImage: $0.symbol).tag(Optional($0))
+            }
+        }
+        if (settings.direction ?? suggested) == .webtoon {
+            LabeledContent("Side margins") { Slider(value: $settings.webtoonMargin, in: 0...0.3, step: 0.05) { Text("Side margins") } }
+        } else {
+            Toggle("Two pages in landscape", isOn: $settings.twoPagesInLandscape)
+            if settings.twoPagesInLandscape { Toggle("Shift page pairs", isOn: $settings.offsetSpreads) }
+            Toggle("Crop borders", isOn: $settings.cropBorders)
+        }
+        Picker("Page color", selection: $settings.tone) { ForEach(PageTone.allCases, id: \.self) { Text($0.name).tag($0) } }
+    }
+}
+
+struct ReaderScreenFields: View {
+    @Binding var preferences: Preferences
+
+    var body: some View {
+        LabeledContent("Dimming") { Slider(value: $preferences.dimming, in: 0...0.75) { Text("Dimming") } }
+        LabeledContent("Warmth") { Slider(value: $preferences.warmth, in: 0...1) { Text("Warmth") } }
+        Picker("Background", selection: $preferences.readerBackground) {
+            ForEach(ReaderBackground.allCases, id: \.self) { Text($0.name).tag($0) }
+        }
+        Picker("Tap zones", selection: $preferences.tapZones) { ForEach(TapZones.allCases, id: \.self) { Text($0.name).tag($0) } }
+        if preferences.tapZones != .off { Toggle("Swap tap zones", isOn: $preferences.swapTapZones) }
+        Toggle("Animate page turns", isOn: $preferences.animatesTurns)
+        Toggle("Show page number", isOn: $preferences.showsPageNumber)
+        Toggle("Keep screen on", isOn: $preferences.keepsScreenOn)
+    }
+}

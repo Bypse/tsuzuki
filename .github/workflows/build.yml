@@ -5,36 +5,29 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac image, in case one type is busy
+        type: choice
+        options: [macos-26, macos-26-intel, macos-15]
+        default: macos-26
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  sources:
-    name: Source tests
-    runs-on: ubuntu-latest
-    container: swift:6.2
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift test --package-path Packages/SourceKit
-  library:
-    name: Library tests
-    runs-on: ubuntu-latest
-    container: swift:6.2
-    steps:
-      - uses: actions/checkout@v4
-      - run: apt-get update -qq && apt-get install -y -qq libsqlite3-dev
-      - run: swift test --package-path Packages/LibraryKit
   ipa:
     name: IPA
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 40
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - uses: actions/checkout@v5
+      - name: Choose the newest Xcode 26
+        run: |
+          app=$(ls -d /Applications/Xcode_26.*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$app/Contents/Developer" | tee -a "$GITHUB_ENV"
+      - run: brew install --quiet xcodegen
       - run: xcodegen generate
       - name: Build
         run: |
