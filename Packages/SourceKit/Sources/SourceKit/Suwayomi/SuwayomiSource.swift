@@ -9,7 +9,12 @@ public final class SuwayomiSource: MangaSource {
     public var name: String { info.displayName }
     public var supportsLatest: Bool { info.supportsLatest }
 
-    private let server: SuwayomiServer
+    public var language: String { info.lang }
+    public var icon: ImageRef? { server.icon(info.iconUrl) }
+    public var hasOptions: Bool { info.isConfigurable == true }
+    public var isAdult: Bool { info.contentWarning == "NSFW" }
+
+    let server: SuwayomiServer
 
     public init(id: SourceID, info: SuwayomiSourceInfo, server: SuwayomiServer) {
         self.id = id

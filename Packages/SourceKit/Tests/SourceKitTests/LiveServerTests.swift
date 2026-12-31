@@ -102,6 +102,22 @@ struct LiveServerTests {
         let info = try #require(try await server.sources().first { $0.id == "0" })
         try await exercise(SuwayomiSource(id: .init(rawValue: "s"), info: info, server: server))
         #expect(try await server.stores().isEmpty)
+        // The built-in source may have no options, but the server still checks both requests against its schema.
+        let source = SuwayomiSource(id: .init(rawValue: "s"), info: info, server: server)
+        let options = try await source.options()
+        print("Options on the local source: \(options)")
+        if let option = options.first { #expect(try await source.save(option).count == options.count) } else {
+            for value in [SourceOption.Value.toggle(true), .checkBox(true), .text("a"), .choice("a", from: []), .choices(["a"], from: [])] {
+                do {
+                    _ = try await source.save(SourceOption(id: 0, title: "", summary: "", isEnabled: true, value: value))
+                    Issue.record("There is no option to save")
+                } catch SourceError.service(let message) {
+                    print("Reply to a missing option: \(message)")
+                    #expect(!message.contains("Validation") && !message.contains("ariable"))
+                }
+            }
+        }
+        #expect(try await !server.icons.imageData(#require(source.icon)).isEmpty)
         await #expect(throws: (any Error).self) { try await server.addStore("http://localhost:1/index.min.json") }
         await #expect(throws: SourceError.notSignedIn) { try await SuwayomiServer(base: url(4567), login: .none, transport: LoggingTransport()).check() }
         await #expect(throws: SourceError.notSignedIn) {

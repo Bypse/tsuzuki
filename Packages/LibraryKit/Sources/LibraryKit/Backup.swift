@@ -42,6 +42,28 @@ public struct Backup: Codable, Sendable {
     }
 }
 
+/// Backups the app makes by itself, named so they sort by date.
+public enum BackupSchedule: String, Codable, CaseIterable, Sendable {
+    case off, daily, weekly
+
+    static let prefix = "Tsuzuki automatic "
+
+    public static func fileName(_ date: Date) -> String {
+        "\(prefix)\(date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))).json"
+    }
+
+    /// Files this app made by itself, newest first. Anything else in the folder is left alone.
+    public static func automatic(_ names: [String]) -> [String] { names.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }.sorted(by: >) }
+
+    public static func expired(_ names: [String], keeping count: Int = 5) -> [String] { Array(automatic(names).dropFirst(count)) }
+
+    public func isDue(last: Date?, now: Date = Date()) -> Bool {
+        guard self != .off else { return false }
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= (self == .daily ? 1 : 7) * 86400 - 3600
+    }
+}
+
 public extension LibraryStore {
     func makeBackup(settings: Data? = nil, now: Date = Date()) async throws -> Backup {
         try await database.read { db in

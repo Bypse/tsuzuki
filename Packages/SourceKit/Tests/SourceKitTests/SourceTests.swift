@@ -127,3 +127,27 @@ import FoundationNetworking
         #expect(inner["position"] as? Int == 1 && inner["triState"] as? String == "EXCLUDE")
     }
 }
+
+@Suite struct SourceOptionTests {
+    @Test func readsEveryKindOfOption() throws {
+        let json = """
+            [{"type":"SwitchPreference","title":"Data saver","summary":"Smaller","visible":true,"enabled":true,"on":null,"onDefault":true},
+             {"type":"CheckBoxPreference","title":"Hidden","summary":null,"visible":false,"enabled":true,"on":true,"onDefault":false},
+             {"type":"EditTextPreference","title":"Address","summary":null,"visible":true,"enabled":false,"text":"x","textDefault":""},
+             {"type":"ListPreference","title":"Quality","summary":"Now %s","visible":true,"enabled":true,"text":"2","textDefault":"1","entries":["Low","High"],"entryValues":["1","2"]},
+             {"type":"MultiSelectListPreference","title":"Types","summary":"","visible":true,"enabled":true,"chosen":null,"chosenDefault":["b"],"entries":["A","B"],"entryValues":["a","b"]}]
+            """
+        let options = try JSONDecoder().decode([SuwaOption].self, from: Data(json.utf8)).enumerated().compactMap { $1.option(at: $0) }
+        #expect(options.map(\.id) == [0, 2, 3, 4])
+        #expect(options[0].value == .toggle(true) && !options[1].isEnabled && options[2].summary == "Now High")
+        let choices = [SourceOption.Choice(value: "a", name: "A"), .init(value: "b", name: "B")]
+        #expect(options[3].value == .choices(["b"], from: choices))
+        #expect(options[3].change["multiSelectState"] as? [String] == ["b"] && options[3].change["position"] as? Int == 4)
+    }
+
+    /// Servers saved by version 1.0 don't have the newer field.
+    @Test func oldSavedSourcesStillLoad() throws {
+        let json = #"{"id":"1","name":"A","displayName":"A (EN)","lang":"en","iconUrl":"/i","contentWarning":"SAFE","supportsLatest":true}"#
+        #expect(try JSONDecoder().decode(SuwayomiSourceInfo.self, from: Data(json.utf8)).isConfigurable == nil)
+    }
+}

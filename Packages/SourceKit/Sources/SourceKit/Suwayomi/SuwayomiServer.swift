@@ -12,6 +12,8 @@ public struct SuwayomiExtension: Identifiable, Hashable, Decodable, Sendable {
 public struct SuwayomiSourceInfo: Identifiable, Hashable, Codable, Sendable {
     public let id, name, displayName, lang, iconUrl, contentWarning: String
     public let supportsLatest: Bool
+    /// Missing from servers saved by version 1.0.
+    public var isConfigurable: Bool?
 }
 
 public struct SuwayomiStore: Identifiable, Hashable, Decodable, Sendable {
@@ -51,7 +53,7 @@ public actor SuwayomiServer {
 
     public func sources() async throws -> [SuwayomiSourceInfo] {
         struct Reply: Decodable { let sources: Nodes<SuwayomiSourceInfo> }
-        return try await run("{ sources { nodes { id name displayName lang iconUrl contentWarning supportsLatest } } }", as: Reply.self)
+        return try await run("{ sources { nodes { id name displayName lang iconUrl contentWarning supportsLatest isConfigurable } } }", as: Reply.self)
             .sources.nodes
     }
 
@@ -201,6 +203,14 @@ public actor SuwayomiServer {
             return try await http.data(url, headers: freshSession().headers)
         }
     }
+
+    /// Loads the server's icons, which don't belong to one source.
+    public nonisolated var icons: SuwayomiSource {
+        SuwayomiSource(id: SourceID(rawValue: "suwayomi-icons"), info: .init(id: "", name: "", displayName: "", lang: "", iconUrl: "", contentWarning: "",
+                                                                             supportsLatest: false), server: self)
+    }
+
+    public nonisolated func icon(_ path: String) -> ImageRef? { path.isEmpty ? nil : resolve(path).map { ImageRef(url: $0) } }
 
     /// Resolves an image path from the server. Servers in a subfolder may or may not include it in the path.
     nonisolated func resolve(_ path: String) -> URL? {

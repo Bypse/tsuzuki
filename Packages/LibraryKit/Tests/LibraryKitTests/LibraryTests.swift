@@ -153,3 +153,154 @@ private let start = Date(timeIntervalSince1970: 1_700_000_000)
         #expect(throws: Backup.Problem.tooNew) { try Backup.decode(Data(#"{"version": 99}"#.utf8)) }
     }
 }
+
+@Suite struct ShelfToolsTests {
+    let store: LibraryStore
+    let calendar: Calendar
+    init() throws {
+        store = try .inMemory()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        self.calendar = calendar
+    }
+
+    private func info(_ number: Double?, _ group: String = "A", title: String = "", date: Date? = nil, pages: Int? = nil) -> ChapterInfo {
+        ChapterInfo(id: "\(number ?? -1)\(group)\(title)", mangaID: "m", title: title, number: number, group: group, date: date, pageCount: pages)
+    }
+
+    private func add(_ id: String, _ chapters: [ChapterInfo], source: SourceID = .mangaDex, inLibrary: Bool = true) async throws -> Manga {
+        let manga = try await store.remember(MangaSummary(id: id, title: "Title \(id)"), from: source)
+        if inLibrary { try await store.setInLibrary(true, manga: [manga.id], now: start) }
+        try await store.refresh(manga.id, details: nil, chapters: chapters, now: start)
+        return manga
+    }
+
+    private func chapters(_ id: String) async throws -> [Chapter] {
+        try await store.database.read { try LibraryStore.chapters($0, of: id).map(\.chapter) }
+    }
+
+    @Test func updatesGroupByDayAndManga() async throws {
+        let a = try await add("a", [info(1)]), b = try await add("b", [info(1, "B")])
+        try await store.refresh(a.id, details: nil, chapters: [info(3), info(2), info(1)], now: start + 60)
+        try await store.refresh(b.id, details: nil, chapters: [info(2, "B"), info(1, "B")], now: start + 120)
+        try await store.refresh(a.id, details: nil, chapters: [info(4), info(3), info(2), info(1)], now: start + 3 * 86400)
+        let days = Feed.updates(try await store.database.read { try LibraryStore.updates($0) }, calendar: calendar)
+        #expect(days.map { $0.items.map(\.manga.remoteID) } == [["a"], ["b", "a"]])
+        #expect(days[1].items[1].items.map(\.chapter.number) == [3, 2])
+        #expect(Set(days.flatMap(\.items).map(\.id)).count == 3)
+    }
+
+    @Test func duplicatesKeepTheReleaseInUse() async throws {
+        let manga = try await add("m", [info(3, "B"), info(2, "B"), info(2, "A"), info(1, "B"), info(1, "A"), info(nil, title: "Extra")])
+        try await store.saveProgress(chapterID: "mangadex|1.0A", page: 3, isFinished: false, pageCount: 9, needsSync: false)
+        let items = try await store.database.read { try LibraryStore.chapters($0, of: manga.id) }
+        #expect(Feed.hidingDuplicates(items).map(\.chapter.remoteID) == ["3.0B", "2.0B", "1.0A", "-1.0AExtra"])
+    }
+
+    @Test func readingTimesAddUp() async throws {
+        for (manga, seconds) in [("a", 60.0), ("a", 30), ("b", 5)] {
+            try await store.addSession(mangaID: manga, chapterID: "c", startedAt: start, seconds: seconds, pages: 1)
+        }
+        #expect(try await store.database.read { try LibraryStore.readingTimes($0) } == ["a": 90, "b": 5])
+    }
+
+    @Test func removalsCanBeUndone() async throws {
+        let manga = try await add("m", [info(1)])
+        try await store.refresh(manga.id, details: nil, chapters: [info(2), info(1)], now: start + 60)
+        try await store.saveCategories([LibraryCategory(id: "c", name: "C", position: 0)])
+        try await store.setCategories(["c"], for: [manga.id])
+        try await store.saveProgress(chapterID: "mangadex|1.0A", page: 2, isFinished: false, pageCount: 9, needsSync: false, now: start + 90)
+        let before = try await store.manga(manga.id), chaptersBefore = try await chapters(manga.id)
+
+        let removal = try await store.removeFromLibrary([manga.id, "missing"])
+        #expect(removal.count == 1)
+        #expect(try await store.manga(manga.id)?.inLibrary == false)
+        #expect(try await store.database.read { try LibraryStore.memberships($0) }.isEmpty)
+        try await store.undo(removal)
+        #expect(try await store.manga(manga.id) == before)
+        #expect(try await store.database.read { try LibraryStore.memberships($0) } == [manga.id: ["c"]])
+
+        let history = try await store.removeFromHistory(manga.id)
+        #expect(try await store.database.read { try LibraryStore.history($0) }.isEmpty)
+        #expect(try await chapters(manga.id).last?.lastPage == 2)
+        try await store.undo(history)
+        #expect(try await store.manga(manga.id) == before)
+        #expect(try await chapters(manga.id) == chaptersBefore)
+    }
+
+    @Test func deletedDefaultCategoryIsIgnored() async throws {
+        let manga = try await store.remember(MangaSummary(id: "m", title: "M"), from: .mangaDex)
+        try await store.setInLibrary(true, manga: [manga.id], categories: ["gone"])
+        #expect(try await store.manga(manga.id)?.inLibrary == true)
+    }
+
+    @Test func migrationCarriesProgressAndCanBeUndone() async throws {
+        let other = SourceID(rawValue: "other")
+        let old = try await add("old", [info(4), info(3, pages: 10), info(2, "B"), info(2), info(1), info(nil, title: "Side Story")])
+        let new = try await add("new", [info(4, "N"), info(3, "N", pages: 20), info(2, "N"), info(nil, "N", title: "side story")], source: other, inLibrary: false)
+        try await store.saveCategories([LibraryCategory(id: "c", name: "C", position: 0)])
+        try await store.setCategories(["c"], for: [old.id])
+        try await store.setRead(true, chapters: ["mangadex|1.0A", "mangadex|2.0A", "mangadex|-1.0ASide Story"], needsSync: false)
+        try await store.setBookmarked(true, chapters: ["mangadex|2.0B"])
+        try await store.saveProgress(chapterID: "mangadex|3.0A", page: 5, isFinished: false, pageCount: 10, needsSync: false, now: start + 50)
+        try await store.addSession(mangaID: old.id, chapterID: "x", startedAt: start, seconds: 60, pages: 4)
+        var tracked = try #require(try await store.manga(old.id))
+        tracked.trackerID = 7
+        try await store.update(tracked)
+
+        let (oldBefore, newBefore) = (try await chapters(old.id), try await chapters(new.id))
+        let preview = Migration.preview(from: oldBefore, to: newBefore)
+        #expect(preview == MigrationPreview(oldChapters: 5, newChapters: 4, read: 3, matchedRead: 2))
+
+        let record = try await store.migrate(from: old.id, to: new.id, needsSync: true)
+        let moved = try #require(try await store.manga(new.id))
+        #expect(moved.inLibrary && moved.trackerID == 7 && moved.addedAt == start && moved.lastReadAt == start + 50)
+        let after = try await chapters(new.id)
+        #expect(after.map(\.isRead) == [false, false, true, true])
+        #expect(after.map(\.lastPage) == [0, 10, 0, 0])
+        #expect(after[2].isBookmarked && after[2].needsSync && !after[0].needsSync)
+        #expect(try await store.manga(old.id)?.inLibrary == false)
+        #expect(try await chapters(old.id).filter(\.isRead).count == 3)
+        #expect(try await store.database.read { try LibraryStore.history($0) }.map(\.manga.id) == [new.id])
+        #expect(try await store.database.read { try LibraryStore.memberships($0) } == [new.id: ["c"]])
+        #expect(try await store.database.read { try LibraryStore.readingTimes($0) } == [new.id: 60])
+
+        try await store.undo(record)
+        #expect(try await store.manga(old.id) == tracked)
+        #expect(try await store.manga(new.id)?.inLibrary == false)
+        #expect(try await chapters(old.id) == oldBefore)
+        #expect(try await chapters(new.id).map { [$0.isRead, $0.isBookmarked, $0.lastPage > 0] } == newBefore.map { [$0.isRead, $0.isBookmarked, $0.lastPage > 0] })
+        #expect(try await store.database.read { try LibraryStore.memberships($0) } == [old.id: ["c"]])
+        #expect(try await store.database.read { try LibraryStore.readingTimes($0) } == [old.id: 60])
+        await #expect(throws: (any Error).self) { try await store.migrate(from: old.id, to: old.id, needsSync: false) }
+    }
+
+    @Test func estimatesFollowTheUsualGap() {
+        func day(_ offset: Int) -> Date { calendar.startOfDay(for: start).addingTimeInterval(Double(offset) * 86400 + 3600) }
+        func next(_ days: [Int], today: Int) -> ReleaseEstimate.Result? { ReleaseEstimate.next(after: days.map(day), calendar: calendar, now: day(today)) }
+        #expect(next([0, 7, 14, 21, 28], today: 30) == .init(date: calendar.startOfDay(for: day(35)), interval: 7, isLate: false))
+        // One skipped week doesn't change the pattern, and several chapters in a day count once.
+        #expect(next([0, 0, 7, 21, 28, 35], today: 36)?.interval == 7)
+        #expect(next([0, 7, 14, 21], today: 30) == .init(date: calendar.startOfDay(for: day(30)), interval: 7, isLate: true))
+        #expect(next([0, 7, 14, 21], today: 60) == nil)
+        #expect(next([0, 7, 14], today: 15) == nil)
+        #expect(next([0, 1, 30, 33, 80, 82], today: 83) == nil)
+    }
+
+    @Test func calendarLeavesOutFinishedSeries() async throws {
+        let weekly = (1...6).reversed().map { info(Double($0), date: start.addingTimeInterval(Double($0) * 7 * 86400)) }
+        let ongoing = try await add("a", weekly)
+        let done = try await add("b", weekly)
+        try await store.refresh(done.id, details: MangaDetails(summary: .init(id: "b", title: "B"), status: .completed), chapters: weekly)
+        let upcoming = try await store.database.read { try LibraryStore.upcoming($0, now: start.addingTimeInterval(43 * 86400)) }
+        #expect(upcoming.map(\.id) == [ongoing.id] && upcoming.first?.interval == 7)
+    }
+
+    @Test func automaticBackupsRotate() {
+        let names = (0..<7).map { BackupSchedule.fileName(start.addingTimeInterval(Double($0) * 86400)) }
+        #expect(BackupSchedule.expired(names + ["Tsuzuki 2024-01-01.json", "notes.txt"]) == [names[1], names[0]])
+        #expect(!names[0].contains(":") && !names[0].contains("/"))
+        #expect(BackupSchedule.daily.isDue(last: nil) && !BackupSchedule.off.isDue(last: nil))
+        #expect(!BackupSchedule.weekly.isDue(last: start, now: start + 86400 * 6) && BackupSchedule.daily.isDue(last: start, now: start + 86400))
+    }
+}

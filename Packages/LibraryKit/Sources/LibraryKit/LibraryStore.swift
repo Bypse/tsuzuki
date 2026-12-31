@@ -188,15 +188,13 @@ public final class LibraryStore: Sendable {
     public func setInLibrary(_ inLibrary: Bool, manga ids: [String], categories: [String] = [], now: Date = Date()) async throws {
         try await database.write { db in
             for id in ids {
+                guard inLibrary else { _ = try Self.removeFromLibrary(db, manga: id); continue }
                 guard var manga = try Manga.fetchOne(db, key: id) else { continue }
-                if inLibrary, !manga.inLibrary { manga.addedAt = now }
-                manga.inLibrary = inLibrary
+                if !manga.inLibrary { manga.addedAt = now }
+                manga.inLibrary = true
                 try manga.update(db)
-                if !inLibrary {
-                    try MangaCategory.filter(Column("mangaID") == id).deleteAll(db)
-                    try db.execute(sql: "UPDATE chapter SET foundAt = NULL WHERE mangaID = ?", arguments: [id])
-                }
-                for category in categories where inLibrary { try MangaCategory(mangaID: id, categoryID: category).save(db) }
+                // A category in the settings may have been deleted since.
+                for category in categories where try LibraryCategory.exists(db, key: category) { try MangaCategory(mangaID: id, categoryID: category).save(db) }
             }
         }
     }
@@ -350,7 +348,7 @@ public final class LibraryStore: Sendable {
         }
     }
 
-    public static func updates(_ db: Database, limit: Int = 300) throws -> [FeedItem] {
+    public static func updates(_ db: Database, limit: Int = 1500) throws -> [FeedItem] {
         try feed(db, where: "manga.inLibrary AND chapter.foundAt IS NOT NULL ORDER BY chapter.foundAt DESC, chapter.position", limit: limit)
     }
 
@@ -372,18 +370,11 @@ public final class LibraryStore: Sendable {
     }
 
     /// Forgets when manga were read. Read marks and saved pages stay.
-    public func clearHistory(manga ids: [String]? = nil) async throws {
+    public func clearHistory() async throws {
         try await database.write { db in
-            if let ids {
-                for id in ids {
-                    try db.execute(sql: "UPDATE chapter SET readAt = NULL WHERE mangaID = ?", arguments: [id])
-                    try db.execute(sql: "UPDATE manga SET lastReadAt = NULL WHERE id = ?", arguments: [id])
-                }
-            } else {
-                try db.execute(sql: "UPDATE chapter SET readAt = NULL")
-                try db.execute(sql: "UPDATE manga SET lastReadAt = NULL")
-                try ReadingSession.deleteAll(db)
-            }
+            try db.execute(sql: "UPDATE chapter SET readAt = NULL")
+            try db.execute(sql: "UPDATE manga SET lastReadAt = NULL")
+            try ReadingSession.deleteAll(db)
         }
     }
 

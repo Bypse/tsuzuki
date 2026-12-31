@@ -8,6 +8,12 @@ public protocol MangaSource: Sendable {
     var supportsLatest: Bool { get }
     /// Whether the server stores reading progress.
     var syncsProgress: Bool { get }
+    /// Language code, or "all" when it covers several.
+    var language: String { get }
+    var icon: ImageRef? { get }
+    /// Whether the source has its own options, read with `options()`.
+    var hasOptions: Bool { get }
+    var isAdult: Bool { get }
 
     func browse(_ listing: Listing, page: Int) async throws -> MangaPage
     func search(_ query: String, filters: [SourceFilter], page: Int) async throws -> MangaPage
@@ -24,6 +30,10 @@ public protocol MangaSource: Sendable {
 public extension MangaSource {
     var syncsProgress: Bool { false }
     var supportsLatest: Bool { true }
+    var language: String { "all" }
+    var icon: ImageRef? { nil }
+    var hasOptions: Bool { false }
+    var isAdult: Bool { false }
     func filters() async throws -> [SourceFilter] { [] }
     func setProgress(_ progress: ReadProgress, chapterID: String, mangaID: String) async throws {}
     func setRead(_ isRead: Bool, chapterIDs: [String], mangaID: String) async throws {}
