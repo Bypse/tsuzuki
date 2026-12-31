@@ -241,13 +241,15 @@ struct SourceResults: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            NavigationLink(value: SourceRoute(id: source.id)) {
-                HStack {
-                    Text(source.name).font(.title3.weight(.semibold))
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            if choose == nil {
+                NavigationLink(value: SourceRoute(id: source.id)) {
+                    HStack {
+                        Text(source.name).font(.title3.weight(.semibold))
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .buttonStyle(.plain).padding(.horizontal, 16)
+                .buttonStyle(.plain).padding(.horizontal, 16)
+            } else { Text(source.name).font(.title3.weight(.semibold)).padding(.horizontal, 16).accessibilityAddTraits(.isHeader) }
             if let problem {
                 Text(problem).font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 16)
             } else if let results, results.isEmpty {

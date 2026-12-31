@@ -37,7 +37,7 @@ final class CloseGesture: NSObject, UIGestureRecognizerDelegate {
         view.addGestureRecognizer(pan)
     }
 
-    static func begins(style: Style, start: CGPoint, velocity: CGPoint) -> (closes: Bool, isDown: Bool) {
+    nonisolated static func begins(style: Style, start: CGPoint, velocity: CGPoint) -> (closes: Bool, isDown: Bool) {
         let sideways = velocity.x > 0 && velocity.x > abs(velocity.y) * 1.4
         switch style {
         case .sideways: return (sideways, false)
@@ -48,7 +48,7 @@ final class CloseGesture: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// Whether letting go here closes the reader.
-    static func closes(distance: CGFloat, velocity: CGFloat, length: CGFloat) -> Bool {
+    nonisolated static func closes(distance: CGFloat, velocity: CGFloat, length: CGFloat) -> Bool {
         velocity > -150 && (distance > length * 0.33 || (velocity > 700 && distance > 30))
     }
 

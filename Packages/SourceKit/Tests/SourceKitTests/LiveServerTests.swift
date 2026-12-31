@@ -15,6 +15,10 @@ private struct LoggingTransport: HTTPTransport {
         print("→", request.httpMethod ?? "", request.url?.path() ?? "")
         let reply = try await inner.send(request)
         print("←", reply.1.statusCode)
+        // Nothing private here: the server and its login are made up for this run.
+        if let body = request.httpBody, String(decoding: body, as: UTF8.self).contains("updateSourcePreference") {
+            print("  ", String(decoding: reply.0.prefix(700), as: UTF8.self))
+        }
         return reply
     }
 }

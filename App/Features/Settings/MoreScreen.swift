@@ -785,7 +785,7 @@ struct BackupScreen: View {
                 }
                 Button("Back Up Now", action: backUpNow)
             } header: { Text("Automatic backups") } footer: {
-                Text("The newest five stay in the Files app under On My iPhone, Tsuzuki, Backups. Anyone who can open Files can read them, and deleting Tsuzuki deletes them, so copy one elsewhere now and then.")
+                Text("The newest five stay in the Files app under On My \(UIDevice.current.localizedModel), Tsuzuki, Backups. Anyone who can open Files can read them, and deleting Tsuzuki deletes them, so copy one elsewhere now and then.")
             }
             if isWorking { ProgressView() }
         }
