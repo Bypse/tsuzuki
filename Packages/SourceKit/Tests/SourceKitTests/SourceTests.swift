@@ -145,6 +145,17 @@ import FoundationNetworking
         #expect(options[3].change["multiSelectState"] as? [String] == ["b"] && options[3].change["position"] as? Int == 4)
     }
 
+    @Test(arguments: [("null", "The server ran into a problem with this request."), ("No such option", "No such option")])
+    func failuresGiveTheServersReason(message: String, expected: String) async throws {
+        let reply = #"{"data":{"updateSourcePreference":null},"errors":[{"message":"Exception while fetching data (/updateSourcePreference) : \#(message)\r\n\r\njava.lang.Exception\n\tat a.b"}]}"#
+        let server = SuwayomiServer(base: URL(string: "http://a.test")!, login: .none, transport: FakeTransport { _, _ in (200, [:], reply) })
+        let info = SuwayomiSourceInfo(id: "1", name: "A", displayName: "A", lang: "en", iconUrl: "", contentWarning: "SAFE", supportsLatest: true)
+        let source = SuwayomiSource(id: .init(rawValue: "s"), info: info, server: server)
+        await #expect(throws: SourceError.service(expected)) {
+            try await source.save(SourceOption(id: 0, title: "", summary: "", isEnabled: true, value: .toggle(true)))
+        }
+    }
+
     /// Servers saved by version 1.0 don't have the newer field.
     @Test func oldSavedSourcesStillLoad() throws {
         let json = #"{"id":"1","name":"A","displayName":"A (EN)","lang":"en","iconUrl":"/i","contentWarning":"SAFE","supportsLatest":true}"#

@@ -103,9 +103,9 @@ public actor SuwayomiServer {
     // MARK: Requests
 
     struct Nodes<T: Decodable & Sendable>: Decodable, Sendable { let nodes: [T] }
-    private struct Envelope<T: Decodable>: Decodable {
+    private struct Envelope<T: Decodable>: Decodable { let data: T? }
+    private struct Failure: Decodable {
         struct Problem: Decodable { let message: String }
-        let data: T?
         let errors: [Problem]?
     }
     private struct Anything: Decodable { init(from decoder: any Decoder) throws {} }
@@ -130,13 +130,16 @@ public actor SuwayomiServer {
     }
 
     private static func unwrap<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
-        let reply = try HTTPClient.decode(Envelope<T>.self, from: data)
-        if let message = reply.errors?.first?.message {
+        // Errors come first: a failed request also has gaps in its data, which wouldn't decode.
+        if let message = try HTTPClient.decode(Failure.self, from: data).errors?.first?.message {
             if message.localizedCaseInsensitiveContains("unauthorized") { throw SourceError.notSignedIn }
             // The server puts "Exception while fetching data (/path) : " in front of the useful part.
-            throw SourceError.service(message.replacing(#/^Exception while fetching data \([^)]*\) : /#, with: ""))
+            // After it come details for programmers.
+            let useful = message.replacing(#/^Exception while fetching data \([^)]*\) : /#, with: "")
+                .split(whereSeparator: \.isNewline).first.map(String.init) ?? "null"
+            throw SourceError.service(useful == "null" ? "The server ran into a problem with this request." : useful)
         }
-        guard let value = reply.data else { throw SourceError.badResponse }
+        guard let value = try HTTPClient.decode(Envelope<T>.self, from: data).data else { throw SourceError.badResponse }
         return value
     }
 
