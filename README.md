@@ -3,13 +3,16 @@
 A manga reader for iPhone and iPad, made for iOS 26. "Tsuzuki" (続き) means "to be continued".
 
 - **Sources:** MangaDex, Suwayomi (runs Tachiyomi extensions on your own computer), Komga and Kavita
-- **Reader:** right to left, left to right, vertical and webtoon, with two-page spreads, zoom, border cropping and color filters
-- **Library:** categories, filters, new-chapter updates, history and reading statistics
+- **Reader:** right to left, left to right, vertical and webtoon, with two-page spreads, zoom, border cropping, color filters, swipe to close and hands-free scrolling
+- **Library:** categories, filters, new-chapter updates, history, reading insights and a calendar of expected chapters
+- **Migrate:** move a manga to another source and keep your progress
 - **Offline:** download queue that resumes where it stopped
 - **Sync:** progress with your servers, and optional AniList tracking
 - **Private:** no ads, analytics or accounts; optional Face ID lock
 
 Tsuzuki hosts no content and isn't affiliated with any of these services.
+
+The look is black by default, with light and dark themes in Appearance. Automatic backups are kept in the Files app.
 
 ## Install
 

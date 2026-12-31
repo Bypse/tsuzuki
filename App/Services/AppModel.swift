@@ -178,7 +178,8 @@ final class AppModel {
         guard let client = suwayomi[server.id] else { return }
         var updated = server
         updated.sources = try await client.sources()
-        guard updated.sources != server.sources else { return }
+        // Compared without order, so a server that lists them differently each time doesn't cause endless saving.
+        guard Set(updated.sources) != Set(server.sources) else { return }
         try await store.save(updated)
     }
 

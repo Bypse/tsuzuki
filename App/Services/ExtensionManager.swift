@@ -27,6 +27,8 @@ final class ExtensionManager {
             if !refreshing || lists[server.id] == nil { lists[server.id] = try await client.extensions() }
             if refreshing { lists[server.id] = try await client.refreshExtensions() }
             problems[server.id] = nil
+            // Extensions may have changed elsewhere, and version 1.0 saved less about each source.
+            try await app.reloadSources(of: app.servers.first { $0.id == server.id } ?? server)
         } catch { if !error.isCancellation { problems[server.id] = error } }
     }
 
