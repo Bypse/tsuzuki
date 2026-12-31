@@ -13,12 +13,18 @@ enum DemoMode {
         for theme in Theme.allCases where ProcessInfo.processInfo.arguments.contains("-theme-\(theme.rawValue)") { preferences.theme = theme }
         if ProcessInfo.processInfo.arguments.contains("-continue") { (preferences.showContinueButton, preferences.showCategoryCounts) = (true, true) }
         let images = ImagePipeline(folder: .temporaryDirectory.appending(path: "DemoImages-\(UUID().uuidString)"))
-        let app = AppModel(store: try! .inMemory(), preferences: preferences, images: images, savesPreferences: false, extraSources: [DemoSource(), DemoSource(id: SourceID(rawValue: "demo2"), name: "Second Shelf")])
+        let app = AppModel(store: try! .inMemory(), preferences: preferences, images: images, savesPreferences: false, 
+                           extraSources: [DemoSource(), DemoSource(id: SourceID(rawValue: "demo2"), name: "Second Shelf")], transport: DemoServer())
         if !ProcessInfo.processInfo.arguments.contains("-empty") { Task { await seed(app) } }
         return app
     }
 
     @MainActor private static func seed(_ app: AppModel) async {
+        if ProcessInfo.processInfo.arguments.contains("-server") {
+            let info = SuwayomiSourceInfo(id: "7", name: "Night Reader", displayName: "Night Reader (EN)", lang: "en", iconUrl: "/icon/3", contentWarning: "SAFE",
+                                          supportsLatest: true, isConfigurable: true)
+            try? await app.store.save(Server(id: "demo", kind: .suwayomi, name: "Home Server", url: URL(string: "http://demo.test")!, sources: [info]))
+        }
         let source = DemoSource()
         for (index, summary) in DemoSource.all.prefix(9).enumerated() {
             guard let manga = try? await app.store.remember(summary, from: source.id) else { continue }
@@ -76,7 +82,9 @@ struct DemoSource: MangaSource {
     func chapters(mangaID: String) async throws -> [ChapterInfo] {
         let titles = ["Low Water", "The Second Stair", "Salt", "Lamp Oil"]
         return (1...24).reversed().map { (number: Int) -> ChapterInfo in
-            let age = TimeInterval((25 - number) * 6 * 86400)
+            // Each series has its own pace, so the calendar has something on several days.
+            let index = Int(mangaID) ?? 0, pace = 3 + index % 5
+            let age = TimeInterval(((24 - number) * pace + index % 3) * 86400 + 3600)
             return ChapterInfo(id: "\(mangaID)-\(number)", mangaID: mangaID, title: titles[number % 4], number: Double(number),
                                group: number % 5 == 0 ? "Harbor Scans" : "Tidepool", date: Date(timeIntervalSinceNow: -age))
         }
@@ -99,7 +107,7 @@ struct DemoSource: MangaSource {
         return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.85) { body($0.cgContext) }
     }
 
-    private static func cover(_ index: Int) -> Data {
+    fileprivate static func cover(_ index: Int) -> Data {
         draw(CGSize(width: 600, height: 900)) { context in
             let hue = CGFloat(index * 5 % 12) / 12
             let colors = [UIColor(hue: hue, saturation: 0.75, brightness: 0.85, alpha: 1), UIColor(hue: (hue + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.8, brightness: 0.28, alpha: 1)]
@@ -157,6 +165,58 @@ struct DemoSource: MangaSource {
             ("\(index + 1)" as NSString).draw(at: CGPoint(x: size.width / 2 - 40, y: size.height / 2 - 70), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 130, weight: .black), .foregroundColor: UIColor.black, .backgroundColor: UIColor.white])
         }
+    }
+}
+/// Pretends to be a Suwayomi server with a few extensions.
+private actor DemoServer: HTTPTransport {
+    private var isInstalled = [true, true, false, false], hasUpdate = [true, false, false, false], savesData = true, quality = "2"
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url, let reply = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { throw URLError(.badURL) }
+        if url.pathComponents.contains("icon") { return (DemoSource.cover(Int(url.lastPathComponent) ?? 0), reply) }
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let query = body?["query"] as? String ?? "", variables = body?["variables"] as? [String: Any] ?? [:]
+        return (try JSONSerialization.data(withJSONObject: ["data": answer(query, variables)]), reply)
+    }
+
+    private func answer(_ query: String, _ variables: [String: Any]) -> [String: Any] {
+        if query.contains("updateExtension") {
+            let index = Int((variables["id"] as? String ?? "").suffix(1)) ?? 0
+            isInstalled[index] = !query.contains("uninstall")
+            hasUpdate[index] = false
+            return ["updateExtension": [:] as [String: Any]]
+        }
+        if query.contains("fetchExtensions") { return ["fetchExtensions": ["extensions": extensions]] }
+        if query.contains("{ extensions ") { return ["extensions": ["nodes": extensions]] }
+        if query.contains("extensionStores") { return ["extensionStores": ["nodes": [] as [Any]]] }
+        if query.contains("updateSourcePreference") {
+            let change = (variables["input"] as? [String: Any])?["change"] as? [String: Any]
+            if let on = change?["switchState"] as? Bool { savesData = on }
+            if let choice = change?["listState"] as? String { quality = choice }
+            return ["updateSourcePreference": ["preferences": options]]
+        }
+        if query.contains("preferences") { return ["source": ["preferences": options]] }
+        if query.contains("{ sources ") {
+            return ["sources": ["nodes": [["id": "7", "name": "Night Reader", "displayName": "Night Reader (EN)", "lang": "en", "iconUrl": "/icon/3",
+                                           "contentWarning": "SAFE", "supportsLatest": true, "isConfigurable": true] as [String: Any]]]]
+        }
+        return [:]
+    }
+
+    private var extensions: [[String: Any]] {
+        [("Night Reader", "en"), ("Harbor Comics", "all"), ("Papel y Tinta", "es"), ("Lantern Scans", "en")].enumerated().map { index, item in
+            ["pkgName": "demo.\(index)", "name": item.0, "lang": item.1, "versionName": "1.4.\(index)", "iconUrl": "/icon/\(index + 3)", "isInstalled": isInstalled[index],
+             "isObsolete": false, "hasUpdate": hasUpdate[index], "contentWarning": "SAFE"]
+        }
+    }
+
+    private var options: [[String: Any]] {
+        [["type": "SwitchPreference", "title": "Data saver", "summary": "Loads smaller pages", "visible": true, "enabled": true, "on": savesData, "onDefault": true],
+         ["type": "ListPreference", "title": "Cover quality", "summary": "Now: %s", "visible": true, "enabled": true, "text": quality, "textDefault": "1",
+          "entries": ["Low", "High"], "entryValues": ["1", "2"]],
+         ["type": "EditTextPreference", "title": "Blocked groups", "summary": "Separate names with commas", "visible": true, "enabled": true, "text": "", "textDefault": ""],
+         ["type": "MultiSelectListPreference", "title": "Formats", "summary": "", "visible": true, "enabled": true, "chosen": ["a"], "chosenDefault": ["a"],
+          "entries": ["Manga", "Webtoons"], "entryValues": ["a", "b"]]]
     }
 }
 #endif

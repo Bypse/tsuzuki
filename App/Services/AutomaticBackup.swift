@@ -20,10 +20,12 @@ enum AutomaticBackup {
         do { try await run(app) } catch { app.show("The automatic backup didn't work: \(error.explanation)", symbol: "exclamationmark.triangle.fill") }
     }
 
-    static func run(_ app: AppModel) async throws {
+    /// Returns false when there's nothing worth saving.
+    @discardableResult
+    static func run(_ app: AppModel) async throws -> Bool {
         let backup = try await app.store.makeBackup(settings: JSONEncoder().encode(app.preferences))
         // An empty library must not push good backups out.
-        guard !backup.manga.isEmpty else { return }
+        guard !backup.manga.isEmpty else { return false }
         let url = folder.appending(path: BackupSchedule.fileName(Date()))
         try await Task.detached(priority: .utility) {
             let data = try backup.encoded()
@@ -31,6 +33,7 @@ enum AutomaticBackup {
             try data.write(to: url, options: .atomic)
         }.value
         for name in BackupSchedule.expired(names) { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
+        return true
     }
 }
 

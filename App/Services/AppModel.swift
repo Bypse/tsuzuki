@@ -30,6 +30,8 @@ final class AppModel {
     @ObservationIgnored private let savesPreferences: Bool
     @ObservationIgnored private let extraSources: [any MangaSource]
     @ObservationIgnored private var isSyncing = false
+    /// Stands in for the network in tests.
+    @ObservationIgnored private let transport: (any HTTPTransport)?
 
     /// A short message shown over the current screen.
     var notice: Notice?
@@ -45,12 +47,13 @@ final class AppModel {
     }
 
     init(store: LibraryStore, preferences: Preferences = .load(), images: ImagePipeline = ImagePipeline(),
-         savesPreferences: Bool = true, extraSources: [any MangaSource] = []) {
+         savesPreferences: Bool = true, extraSources: [any MangaSource] = [], transport: (any HTTPTransport)? = nil) {
         self.store = store
         self.preferences = preferences
         self.images = images
         self.savesPreferences = savesPreferences
         self.extraSources = extraSources
+        self.transport = transport
         rebuildSources()
     }
 
@@ -130,7 +133,7 @@ final class AppModel {
                 guard case .apiKey(let key) = login else { continue }
                 result.append(KavitaSource(id: SourceID(rawValue: "kavita:\(server.id)"), name: server.name, base: server.url, apiKey: key))
             case .suwayomi:
-                let client = SuwayomiServer(base: server.url, login: login)
+                let client = SuwayomiServer(base: server.url, login: login, transport: transport ?? URLSessionTransport())
                 suwayomi[server.id] = client
                 result += server.sources.map {
                     SuwayomiSource(id: SourceID(rawValue: "suwayomi:\(server.id):\($0.id)"), info: $0, server: client)

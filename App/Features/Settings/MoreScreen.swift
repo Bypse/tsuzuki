@@ -810,10 +810,9 @@ struct BackupScreen: View {
         Task {
             defer { isWorking = false }
             do {
-                try await AutomaticBackup.run(app)
-                let before = saved.count
+                let isSaved = try await AutomaticBackup.run(app)
                 saved = AutomaticBackup.files()
-                app.show(saved.isEmpty && before == 0 ? "There's nothing to back up yet." : "Backup saved.")
+                app.show(isSaved ? "Backup saved." : "There's nothing to back up yet.")
             } catch { app.show(error) }
         }
     }

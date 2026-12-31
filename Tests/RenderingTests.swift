@@ -64,6 +64,47 @@ import UIKit
         #expect(Preferences.decode(Data("junk".utf8)) == Preferences())
     }
 
+    @Test func updatingFromVersionOneChangesTheLookOnce() throws {
+        let old = Preferences.decode(Data(#"{"theme": "light", "accent": "rose", "reader": {"cropBorders": true}, "incognito": true}"#.utf8))
+        #expect(old.theme == .black && old.accent == .sky && old.incognito)
+        #expect(old.webtoonReader.cropBorders)
+        var changed = old
+        changed.theme = .light
+        changed.webtoonReader.cropBorders = false
+        #expect(Preferences.decode(try JSONEncoder().encode(changed)) == changed)
+    }
+
+    @Test func closingSwipes() {
+        func begins(_ style: CloseGesture.Style, _ x: CGFloat, _ velocity: CGPoint) -> Bool {
+            CloseGesture.begins(style: style, start: CGPoint(x: x, y: 300), velocity: velocity).closes
+        }
+        let right = CGPoint(x: 500, y: 60), left = CGPoint(x: -500, y: 0), down = CGPoint(x: 40, y: 500), up = CGPoint(x: 0, y: -500)
+        #expect(begins(.sideways, 200, right) && !begins(.sideways, 200, left) && !begins(.sideways, 200, down))
+        #expect(begins(.edgeOrDown, 5, right) && !begins(.edgeOrDown, 200, right) && begins(.edgeOrDown, 200, down) && !begins(.edgeOrDown, 200, up))
+        #expect(CloseGesture.closes(distance: 200, velocity: 0, length: 400) && CloseGesture.closes(distance: 60, velocity: 900, length: 400))
+        #expect(!CloseGesture.closes(distance: 60, velocity: 100, length: 400) && !CloseGesture.closes(distance: 300, velocity: -400, length: 400))
+    }
+
+    @Test func dayTitles() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000), calendar = Calendar(identifier: .gregorian)
+        func title(_ days: Int, relative: Bool = true) -> String {
+            dayTitle(calendar.date(byAdding: .day, value: days, to: now)!, relative: relative, now: now, calendar: calendar)
+        }
+        #expect([0, -1, -3, 1, 4].map { title($0) } == ["Today", "Yesterday", "3 days ago", "Tomorrow", "In 4 days"])
+        #expect(!title(-30).contains("ago") && title(0, relative: false) != "Today")
+    }
+
+    @Test func calendarStartsOnTheRightWeekday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let march = calendar.date(from: DateComponents(year: 2026, month: 3, day: 1))! // a Sunday
+        calendar.firstWeekday = 1
+        #expect(UpcomingScreen.grid(for: march, calendar: calendar).count == 31)
+        calendar.firstWeekday = 2
+        let days = UpcomingScreen.grid(for: march, calendar: calendar)
+        #expect(days.count == 37 && days[5] == nil && days[6] == march)
+    }
+
     @Test func keychainRoundTrip() {
         // Unsigned test hosts may have no keychain access; then there is nothing to check.
         guard Keychain.set(ServerLogin.apiKey("a"), for: "test") else { return }

@@ -140,13 +140,14 @@ private struct SourceList: View {
 
     private func row(_ source: any MangaSource) -> some View {
         let isPinned = app.preferences.pinnedSources.contains(source.id.rawValue)
+        let facts: [String?] = [languageName(source.language), source.isAdult ? "18+" : nil]
         return HStack(spacing: 0) {
             NavigationLink(value: SourceRoute(id: source.id)) {
                 HStack(spacing: 14) {
                     SourceIcon(source: source)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.name).font(.body.weight(.medium)).lineLimit(1)
-                        Text([languageName(source.language), source.isAdult ? "18+" : nil].compactMap(\.self).joined(separator: " · "))
+                        Text(facts.compactMap(\.self).joined(separator: " · "))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)

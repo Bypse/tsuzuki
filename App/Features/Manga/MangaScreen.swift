@@ -45,8 +45,11 @@ struct MangaScreen: View {
 
     private var tint: Color { app.preferences.coverColors ? palette?.tint ?? app.preferences.accent.color : app.preferences.accent.color }
     private var all: [Chapter] { chapters.map(\.chapter) }
+    /// Without repeats from other groups, if those are hidden.
+    private var releases: [ChapterItem] {
+        app.preferences.hidesDuplicateChapters && filter.group == nil ? Feed.hidingDuplicates(chapters) : chapters
+    }
     private var shown: [ChapterItem] {
-        let releases = app.preferences.hidesDuplicateChapters && filter.group == nil ? Feed.hidingDuplicates(chapters) : chapters
         let matches = releases.filter(filter.matches)
         return oldestFirst ? matches.reversed() : matches
     }
@@ -146,7 +149,7 @@ struct MangaScreen: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(Self.markdown(manga.synopsis)).font(.callout).lineSpacing(2).lineLimit(showsFullSynopsis ? nil : 4)
                     Button(showsFullSynopsis ? "Show Less" : "Show More") { withAnimation(.snappy) { showsFullSynopsis.toggle() } }
-                        .font(.callout.weight(.semibold))
+                        .font(.callout.weight(.semibold)).buttonStyle(.borderless)
                 }
             }
             if !manga.genres.isEmpty {
@@ -412,7 +415,7 @@ struct MangaScreen: View {
     }
 
     private func downloadUnread() {
-        let waiting = chapters.filter { !$0.chapter.isRead && $0.download == nil && $0.chapter.externalURL == nil }.reversed().map(\.chapter)
+        let waiting = releases.filter { !$0.chapter.isRead && $0.download == nil && $0.chapter.externalURL == nil }.reversed().map(\.chapter)
         guard !waiting.isEmpty else { app.show("Every unread chapter is already saved or queued."); return }
         Task {
             await app.downloads.add(waiting)

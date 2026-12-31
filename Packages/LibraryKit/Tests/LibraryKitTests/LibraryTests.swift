@@ -288,10 +288,12 @@ private let start = Date(timeIntervalSince1970: 1_700_000_000)
     }
 
     @Test func calendarLeavesOutFinishedSeries() async throws {
-        let weekly = (1...6).reversed().map { info(Double($0), date: start.addingTimeInterval(Double($0) * 7 * 86400)) }
-        let ongoing = try await add("a", weekly)
-        let done = try await add("b", weekly)
-        try await store.refresh(done.id, details: MangaDetails(summary: .init(id: "b", title: "B"), status: .completed), chapters: weekly)
+        func weekly(_ group: String) -> [ChapterInfo] {
+            (1...6).reversed().map { info(Double($0), group, date: start.addingTimeInterval(Double($0) * 7 * 86400)) }
+        }
+        let ongoing = try await add("a", weekly("A"))
+        let done = try await add("b", weekly("B"))
+        try await store.refresh(done.id, details: MangaDetails(summary: .init(id: "b", title: "B"), status: .completed), chapters: weekly("B"))
         let upcoming = try await store.database.read { try LibraryStore.upcoming($0, now: start.addingTimeInterval(43 * 86400)) }
         #expect(upcoming.map(\.id) == [ongoing.id] && upcoming.first?.interval == 7)
     }

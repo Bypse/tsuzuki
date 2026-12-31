@@ -159,6 +159,7 @@ struct MigrationScreen: View {
                     await app.syncProgress()
                 }
                 navigate.back(1)
+                navigate.open(MangaRoute(target))
                 await app.syncProgress()
             } catch { app.show(error) }
         }
