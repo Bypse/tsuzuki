@@ -65,7 +65,7 @@ import UIKit
     }
 
     @Test func updatingFromVersionOneChangesTheLookOnce() throws {
-        let old = Preferences.decode(Data(#"{"theme": "light", "accent": "rose", "reader": {"cropBorders": true}, "incognito": true}"#.utf8))
+        let old = Preferences.decode(Data(#"{"theme": "light", "accent": "crimson", "reader": {"cropBorders": true}, "incognito": true}"#.utf8))
         #expect(old.theme == .black && old.accent == .sky && old.incognito)
         #expect(old.webtoonReader.cropBorders)
         var changed = old

@@ -15,13 +15,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    name: ${{ matrix.device }}
+    name: ${{ matrix.device }}-${{ matrix.part }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         device: [iPhone, iPad]
+        part: [Reading, Screens]
     steps:
       - uses: actions/checkout@v5
       - name: Choose Xcode and simulator
@@ -43,14 +44,14 @@ jobs:
             # A busy Mac needs a while to finish starting the simulator, and apps can't launch before that.
             xcrun simctl bootstatus "$SIMULATOR" -b || true
             xcrun simctl install "$SIMULATOR" build/Build/Products/Debug-iphonesimulator/Tsuzuki.app
-            xcodebuild test-without-building "${args[@]}" -parallel-testing-enabled NO -resultBundlePath Results.xcresult >> test.log 2>&1 && ok=0
+            xcodebuild test-without-building "${args[@]}" ${{ matrix.part == 'Screens' && '-only-testing:TsuzukiUITests/ScreenTests' || '-skip-testing:TsuzukiUITests/ScreenTests' }} -parallel-testing-enabled NO -resultBundlePath Results.xcresult >> test.log 2>&1 && ok=0
           fi
           grep -E "error:|Test (Case|Suite|run)|✘|✔|measured|BUILD|TEST" test.log | sort -u | tail -150
           [ $ok = 0 ] || grep -nE -A25 "SwiftCompile.*failed|Stack dump|Please submit" test.log | cut -c1-600 | head -80
           exit $ok
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'log-${{ matrix.device }}', path: test.log }
+        with: { name: 'log-${{ matrix.device }}-${{ matrix.part }}', path: test.log }
       - name: Collect screenshots
         if: always()
         run: |
@@ -61,4 +62,4 @@ jobs:
           for f in *.png; do sips -Z 1400 "$f" >/dev/null; done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'screenshots-${{ matrix.device }}', path: shots }
+        with: { name: 'screenshots-${{ matrix.device }}-${{ matrix.part }}', path: shots }

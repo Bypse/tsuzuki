@@ -14,6 +14,12 @@ public struct SuwayomiSourceInfo: Identifiable, Hashable, Codable, Sendable {
     public let supportsLatest: Bool
     /// Missing from servers saved by version 1.0.
     public var isConfigurable: Bool?
+
+    public init(id: String, name: String, displayName: String, lang: String, iconUrl: String, contentWarning: String, supportsLatest: Bool,
+                isConfigurable: Bool? = nil) {
+        (self.id, self.name, self.displayName, self.lang) = (id, name, displayName, lang)
+        (self.iconUrl, self.contentWarning, self.supportsLatest, self.isConfigurable) = (iconUrl, contentWarning, supportsLatest, isConfigurable)
+    }
 }
 
 public struct SuwayomiStore: Identifiable, Hashable, Decodable, Sendable {
