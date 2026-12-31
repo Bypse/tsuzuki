@@ -6,45 +6,132 @@ import UniformTypeIdentifiers
 struct MoreScreen: View {
     @Environment(AppModel.self) private var app
     @State private var queue: [FeedItem] = []
+    @State private var isSyncing = false
+    @State private var waiting = 0
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack {
-            Form {
+        MangaStack {
+            ThemedForm {
                 Section {
-                    Toggle(isOn: $app.preferences.incognito) { Label("Incognito", systemImage: "eyeglasses") }
-                } footer: { Text("While this is on, reading isn't saved to history, progress or servers.") }
-                Section {
-                    link("Downloads", "arrow.down.circle.fill", detail: queue.isEmpty ? nil : "\(queue.count)") { DownloadsScreen() }
-                    link("Statistics", "chart.bar.fill") { StatsScreen() }
+                    Toggle(isOn: $app.preferences.incognito) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Incognito")
+                                Text("Reading isn't saved while this is on").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        } icon: { icon("eyeglasses") }
+                    }
+                    if app.sources.contains(where: \.syncsProgress) {
+                        Button(action: sync) {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Sync now")
+                                    Text(waiting == 0 ? "Your servers have your latest progress" : waiting == 1 ? "1 chapter waiting to be sent" : "\(waiting) chapters waiting to be sent")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            } icon: { if isSyncing { ProgressView() } else { icon(waiting == 0 ? "checkmark.icloud" : "arrow.triangle.2.circlepath.icloud") } }
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).disabled(isSyncing)
+                    }
                 }
                 Section {
-                    link("Appearance", "paintbrush.fill") { AppearanceScreen() }
-                    link("Reader", "book.pages.fill") { ReaderDefaultsScreen() }
-                    link("Library and Updates", "books.vertical.fill") { LibrarySettingsScreen() }
-                    link("Privacy", "hand.raised.fill") { PrivacyScreen() }
-                }
-                Section {
-                    link("MangaDex", SourceKind.mangaDex.symbol) { MangaDexScreen() }
+                    link("General", "slider.horizontal.3") { GeneralScreen() }
+                    link("Appearance", "paintbrush") { AppearanceScreen() }
+                    link("Library", "square.grid.2x2") { LibrarySettingsScreen() }
+                    link("Reader", "book") { ReaderDefaultsScreen() }
                     link("Servers", "server.rack", detail: app.servers.isEmpty ? nil : "\(app.servers.count)") { ServersScreen() }
-                    link("AniList", "chart.line.uptrend.xyaxis", detail: app.tracker.userName) { AniListScreen() }
+                    link("Tracking", "checklist", detail: app.tracker.userName) { AniListScreen() }
+                    link("Extensions", "puzzlepiece.extension", detail: app.extensions.updateCount == 0 ? nil : "\(app.extensions.updateCount)") { ExtensionsPage() }
+                    link("Backup & Restore", "archivebox") { BackupScreen() }
+                    link("Security", "lock.shield") { SecurityScreen() }
                 }
                 Section {
-                    link("Backup and Restore", "externaldrive.fill") { BackupScreen() }
-                    link("Storage", "internaldrive.fill") { StorageScreen() }
-                    link("About", "info.circle.fill") { AboutScreen() }
+                    link("Reading Insights", "chart.bar") { StatsScreen() }
+                    link("Downloads", "arrow.down.circle", detail: queue.isEmpty ? nil : "\(queue.count)") { DownloadsScreen() }
+                }
+                Section {
+                    ShareLink(item: URL(string: "https://github.com/Bypse/tsuzuki/releases/latest")!) { Label { Text("Share") } icon: { icon("square.and.arrow.up") } }
+                        .foregroundStyle(Color.primary)
+                    link("Help", "questionmark.circle") { HelpScreen() }
+                    link("About", "info.circle") { AboutScreen() }
                 }
             }
-            .navigationTitle("More")
-            .themedBackground()
+            .navigationTitle("More").navigationBarTitleDisplayMode(.inline)
         }
         .observing($queue) { try LibraryStore.downloadQueue($0) }
+        .observing($waiting) { try LibraryStore.waitingToSync($0) }
     }
+
+    private func icon(_ symbol: String) -> some View { Image(systemName: symbol).foregroundStyle(Color.secondary) }
 
     private func link(_ title: String, _ symbol: String, detail: String? = nil, @ViewBuilder to screen: @escaping () -> some View) -> some View {
         NavigationLink { screen().themedBackground() } label: {
-            LabeledContent { if let detail { Text(detail) } } label: { Label(title, systemImage: symbol) }
+            LabeledContent { if let detail { Text(detail) } } label: { Label { Text(title) } icon: { icon(symbol) } }.padding(.vertical, 4)
         }
+    }
+
+    private func sync() {
+        isSyncing = true
+        app.haptic()
+        Task {
+            await app.syncProgress()
+            isSyncing = false
+            let left = (try? await app.store.read { try LibraryStore.waitingToSync($0) }) ?? 0
+            if left > 0 { app.show("Some progress couldn't be sent. Check that your server is on.", symbol: "exclamationmark.icloud.fill") } else { app.show("Synced.") }
+        }
+    }
+}
+
+private struct ExtensionsPage: View {
+    @Environment(AppModel.self) private var app
+    @State private var query = ""
+
+    var body: some View {
+        ScrollView { ExtensionList(query: query).padding(.horizontal, 16).padding(.bottom, 20).frame(maxWidth: 760).frame(maxWidth: .infinity) }
+            .searchable(text: $query, prompt: "Search extensions")
+            .toolbar { if let server = app.extensions.servers.first { RepositoriesButton(server: server, others: Array(app.extensions.servers.dropFirst())) } }
+            .navigationTitle("Extensions").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - General
+
+struct GeneralScreen: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var app = app
+        ThemedForm {
+            Section {
+                Picker("Open to", selection: $app.preferences.startTab) { ForEach(AppTab.allCases.dropLast(), id: \.self) { Text($0.name).tag($0) } }
+            } footer: { Text("The tab you see first when Tsuzuki starts.") }
+            Section {
+                Toggle("Ask before removing manga", isOn: $app.preferences.confirmsRemoval)
+            } footer: { Text("Either way, you can undo a removal for a few seconds.") }
+            Section { Toggle("Vibration", isOn: $app.preferences.haptics) } footer: { Text("A light tap when you save, mark or close something.") }
+        }
+        .navigationTitle("General").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct HelpScreen: View {
+    private let topics: [(title: String, text: String)] = [
+        ("Add sources", "MangaDex is built in. To use Tachiyomi extensions, run Suwayomi on a computer your phone can reach, then add it under Browse, Add a Server. Add an extension repository from the box button on Browse, Extensions."),
+        ("Go back quickly", "Swipe right anywhere on a manga's page to go back. In webtoons and vertical chapters, swipe right anywhere to close the reader. When pages turn sideways, swipe in from the left edge or pull down."),
+        ("Change how a manga reads", "Tap the middle of the page, then the text button at the top right. Turn on \"Only for this manga\" to leave the others alone."),
+        ("Move a manga to another source", "Open Browse, Migrate, or use the menu on the manga's page. Your read chapters, bookmarks, categories and tracking move with it."),
+        ("Keep the app working", "Apps installed with a free Apple ID stop opening after 7 days. Install Tsuzuki again over the top with iloader. Don't delete it first, because that also deletes your library."),
+        ("New chapters don't show up", "iOS decides when apps may check in the background. Turn on \"Check when Tsuzuki opens\" under Library, Updates, or pull down on the Updates tab."),
+    ]
+
+    var body: some View {
+        ThemedForm {
+            Section { ForEach(topics, id: \.title) { topic in DisclosureGroup(topic.title) { Text(topic.text).font(.callout).foregroundStyle(.secondary) } } }
+            Section { Link("Report a Problem", destination: URL(string: "https://github.com/Bypse/tsuzuki/issues")!) }
+        }
+        .navigationTitle("Help").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -69,7 +156,7 @@ struct AppearanceScreen: View {
 
     var body: some View {
         @Bindable var app = app
-        Form {
+        ThemedForm {
             Section("Theme") {
                 Picker("Theme", selection: $app.preferences.theme) { ForEach(Theme.allCases, id: \.self) { Text($0.name).tag($0) } }
                     .pickerStyle(.inline).labelsHidden()
@@ -88,6 +175,17 @@ struct AppearanceScreen: View {
                 .padding(.vertical, 6)
                 Toggle("Match colors to covers", isOn: $app.preferences.coverColors)
             } header: { Text("Color") } footer: { Text("Manga pages take their colors from the cover.") }
+            Section("Covers") {
+                Picker("Covers per row", selection: $app.preferences.coverColumns) {
+                    Text("Automatic").tag(0)
+                    ForEach(2...6, id: \.self) { Text("\($0)").tag($0) }
+                }
+                Picker("Title size", selection: $app.preferences.titleSize) { ForEach(TitleSize.allCases, id: \.self) { Text($0.name).tag($0) } }
+                LabeledContent("Rounded corners") { Slider(value: $app.preferences.coverCorners, in: 0...24, step: 2) { Text("Rounded corners") } }
+            }
+            Section {
+                Toggle("Relative dates", isOn: $app.preferences.relativeDates)
+            } footer: { Text(app.preferences.relativeDates ? "Shows \"3 days ago\"." : "Shows the full date.") }
             Section("App icon") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 76))], spacing: 14) {
                     ForEach(AppIconChoice.allCases, id: \.self) { choice in
@@ -122,13 +220,28 @@ struct AppearanceScreen: View {
 
 struct ReaderDefaultsScreen: View {
     @Environment(AppModel.self) private var app
+    @State private var isWebtoon = false
 
     var body: some View {
         @Bindable var app = app
-        Form {
+        ThemedForm {
             Section {
-                ReaderSettingsFields(settings: $app.preferences.reader)
-            } header: { Text("Pages") } footer: { Text("Automatic follows the direction each manga was made for. You can also change these for a single manga while reading.") }
+                Picker("Settings for", selection: $isWebtoon) { Text("Manga").tag(false); Text("Webtoons").tag(true) }.pickerStyle(.segmented)
+                if isWebtoon { ReaderSettingsFields(settings: $app.preferences.webtoonReader, suggested: .webtoon) } else {
+                    ReaderSettingsFields(settings: $app.preferences.reader)
+                }
+            } header: { Text("Pages") } footer: {
+                Text(isWebtoon ? "For series their source marks as long strips. You can also change these for a single manga while reading."
+                    : "Automatic follows the direction each manga was made for. You can also change these for a single manga while reading.")
+            }
+            Section {
+                Toggle("Skip chapters you've read", isOn: $app.preferences.skipsReadChapters)
+                Picker("Pages loaded ahead", selection: $app.preferences.preloadedPages) { ForEach([2, 4, 8, 12], id: \.self) { Text("\($0)").tag($0) } }
+                Picker("Chapters downloaded ahead", selection: $app.preferences.downloadsAhead) {
+                    Text("None").tag(0)
+                    ForEach([1, 2, 3, 5, 10], id: \.self) { Text("\($0)").tag($0) }
+                }
+            } header: { Text("Chapters") } footer: { Text("Downloading ahead works for manga in your library.") }
             Section("Screen") { ReaderScreenFields(preferences: $app.preferences) }
         }
         .navigationTitle("Reader").navigationBarTitleDisplayMode(.inline)
@@ -138,30 +251,84 @@ struct ReaderDefaultsScreen: View {
 struct LibrarySettingsScreen: View {
     @Environment(AppModel.self) private var app
     @State private var editsCategories = false
+    @State private var categories: [LibraryCategory] = []
 
     var body: some View {
         @Bindable var app = app
-        Form {
-            Section("Library") {
+        ThemedForm {
+            Section {
+                NavigationLink("Updates") { UpdateSettingsScreen() }
+            }
+            Section("Shelf") {
                 Picker("Layout", selection: $app.preferences.libraryLayout) { ForEach(LibraryLayout.allCases, id: \.self) { Text($0.name).tag($0) } }
-                Toggle("Show unread count", isOn: $app.preferences.showUnreadBadges)
-                Toggle("Show download count", isOn: $app.preferences.showDownloadBadges)
+                Toggle("Unread count on covers", isOn: $app.preferences.showUnreadBadges)
+                Toggle("Download count on covers", isOn: $app.preferences.showDownloadBadges)
+                Toggle("Continue button on covers", isOn: $app.preferences.showContinueButton)
+            }
+            Section("Categories") {
                 Button("Edit Categories") { editsCategories = true }
+                Picker("Save new manga to", selection: $app.preferences.defaultCategory) {
+                    Text("No category").tag(String?.none)
+                    ForEach(categories) { Text($0.name).tag(Optional($0.id)) }
+                }
+                Toggle("Show how many are in each", isOn: $app.preferences.showCategoryCounts)
             }
             Section {
+                Toggle("Oldest first", isOn: $app.preferences.oldestChaptersFirst)
+                Toggle("Only show unread", isOn: $app.preferences.onlyUnreadChapters)
+                Toggle("Only show downloaded", isOn: $app.preferences.onlyDownloadedChapters)
+                Toggle("Hide duplicate releases", isOn: $app.preferences.hidesDuplicateChapters)
+            } header: { Text("Chapter lists") } footer: { Text("How each list starts out. Hiding duplicates shows one group's release of each chapter.") }
+            Section {
+                Picker("Main action", selection: $app.preferences.firstChapterAction) { ForEach(ChapterAction.allCases, id: \.self) { Text($0.name).tag($0) } }
+                Picker("Second action", selection: $app.preferences.secondChapterAction) { ForEach(ChapterAction.allCases, id: \.self) { Text($0.name).tag($0) } }
+            } header: { Text("Swiping a chapter left") } footer: { Text("Swipe all the way for the main action. Swiping right always goes back.") }
+        }
+        .navigationTitle("Library").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $editsCategories) { CategoryEditor() }
+        .observing($categories) { try LibraryStore.categories($0) }
+    }
+}
+
+struct UpdateSettingsScreen: View {
+    @Environment(AppModel.self) private var app
+    @State private var categories: [LibraryCategory] = []
+
+    var body: some View {
+        @Bindable var app = app
+        ThemedForm {
+            Section {
+                Picker("Check every", selection: $app.preferences.hoursBetweenChecks) {
+                    Text("4 hours").tag(4); Text("12 hours").tag(12); Text("Day").tag(24); Text("3 days").tag(72); Text("Week").tag(168)
+                }
+                Toggle("Check when Tsuzuki opens", isOn: $app.preferences.checksOnOpen)
                 Toggle("Check in the background", isOn: $app.preferences.refreshesInBackground)
+                Toggle("On Wi-Fi only", isOn: $app.preferences.checksOnWiFiOnly)
+            } header: { Text("Automatic checks") } footer: {
+                Text("iOS decides when background checks run, so they can come later than this."
+                    + (app.updater.lastCheck.map { " Last check: \($0.formatted(date: .abbreviated, time: .shortened))." } ?? ""))
+            }
+            Section {
                 Toggle("Notify me about new chapters", isOn: Binding(get: { app.preferences.notifiesAboutUpdates }, set: { setNotifications($0) }))
                     .disabled(!app.preferences.refreshesInBackground)
-            } header: { Text("Updates") } footer: { Text("iOS decides when background checks run, so they can be hours apart.") }
-            Section("Downloads") {
-                Toggle("Download on Wi-Fi only", isOn: $app.preferences.downloadsOnWiFiOnly)
-                    .onChange(of: app.preferences.downloadsOnWiFiOnly) { app.downloads.resume() }
                 Toggle("Download new chapters", isOn: $app.preferences.downloadsNewChapters)
-                Toggle("Delete chapters after reading", isOn: $app.preferences.deletesAfterReading)
+            } header: { Text("When there are new chapters") }
+            Section {
+                Toggle("Skip finished series", isOn: $app.preferences.skipsFinished)
+                Toggle("Skip series you haven't started", isOn: $app.preferences.skipsUnstarted)
+            } header: { Text("What to check") } footer: { Text("A finished series can still get translated chapters, so skipping those may miss some.") }
+            if !categories.isEmpty {
+                Section {
+                    ForEach(categories) { category in
+                        Toggle(category.name, isOn: Binding(get: { !app.preferences.excludedCategories.contains(category.id) }, set: { on in
+                            if on { app.preferences.excludedCategories.remove(category.id) } else { app.preferences.excludedCategories.insert(category.id) }
+                        }))
+                    }
+                } header: { Text("Categories to check") } footer: { Text("A manga is skipped only if all its categories are turned off.") }
             }
         }
-        .navigationTitle("Library and Updates").navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $editsCategories) { CategoryEditor() }
+        .navigationTitle("Updates").navigationBarTitleDisplayMode(.inline)
+        .observing($categories) { try LibraryStore.categories($0) }
     }
 
     private func setNotifications(_ on: Bool) {
@@ -174,11 +341,11 @@ struct LibrarySettingsScreen: View {
     }
 }
 
-struct PrivacyScreen: View {
+struct SecurityScreen: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 Toggle("Lock Tsuzuki", isOn: Binding(get: { app.preferences.appLock }, set: { on in
                     // Confirm both ways, so nobody else can turn the lock off, and a lock that can't open is never set.
@@ -190,7 +357,7 @@ struct PrivacyScreen: View {
                     : "Set a device passcode to use this.")
             }
         }
-        .navigationTitle("Privacy").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Security").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -202,7 +369,7 @@ struct MangaDexScreen: View {
 
     var body: some View {
         @Bindable var app = app
-        Form {
+        ThemedForm {
             Section {
                 Toggle("Use smaller images", isOn: $app.preferences.mangaDex.dataSaver)
             } footer: { Text("Compressed pages load faster and use less data.") }
@@ -248,7 +415,10 @@ struct ServersScreen: View {
     private struct FormRequest: Identifiable { let id = UUID(); let kind: SourceKind; let server: Server? }
 
     var body: some View {
-        List {
+        ThemedForm {
+            Section("Built in") {
+                NavigationLink { MangaDexScreen() } label: { Label("MangaDex", systemImage: SourceKind.mangaDex.symbol) }
+            }
             if !app.servers.isEmpty {
                 Section("Connected") {
                     ForEach(app.servers) { server in
@@ -290,7 +460,7 @@ struct ServersScreen: View {
     }
 }
 
-private struct ServerForm: View {
+struct ServerForm: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let kind: SourceKind
@@ -408,7 +578,7 @@ struct AniListScreen: View {
 
     var body: some View {
         @Bindable var app = app
-        Form {
+        ThemedForm {
             if let name = app.tracker.userName {
                 Section { LabeledContent("Signed in as", value: name) } footer: {
                     Text("Open a manga and tap Track to link it. Finishing a chapter then updates your list.")
@@ -429,7 +599,7 @@ struct AniListScreen: View {
                 } header: { Text("Step 2: sign in") } footer: { Text("AniList shows a code after you approve. It's stored in this device's Keychain.") }
             }
         }
-        .navigationTitle("AniList").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Tracking").navigationBarTitleDisplayMode(.inline)
     }
 
     private func connect() {
@@ -452,6 +622,10 @@ struct DownloadsScreen: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink("Download Settings") { DownloadSettingsScreen() }
+                NavigationLink("Storage") { StorageScreen().themedBackground() }
+            }
             if app.downloads.isWaitingForWiFi { Label("Waiting for Wi-Fi", systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
             ForEach(queue ?? []) { item in
                 HStack(spacing: 14) {
@@ -506,6 +680,23 @@ struct DownloadsScreen: View {
         case .failed: download.error ?? "Failed"
         default: item.chapter.name
         }
+    }
+}
+
+struct DownloadSettingsScreen: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var app = app
+        ThemedForm {
+            Section {
+                Toggle("Download on Wi-Fi only", isOn: $app.preferences.downloadsOnWiFiOnly)
+                    .onChange(of: app.preferences.downloadsOnWiFiOnly) { app.downloads.resume() }
+                Toggle("Download new chapters", isOn: $app.preferences.downloadsNewChapters)
+                Toggle("Delete chapters after reading", isOn: $app.preferences.deletesAfterReading)
+            }
+        }
+        .navigationTitle("Download Settings").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -572,19 +763,35 @@ struct BackupScreen: View {
     @State private var isImporting = false
     @State private var pending: Backup?
     @State private var isWorking = false
+    @State private var saved: [(url: URL, date: Date)] = []
 
     var body: some View {
-        Form {
+        @Bindable var app = app
+        ThemedForm {
             Section {
                 Button("Create a Backup", systemImage: "square.and.arrow.up", action: create)
             } footer: { Text("Saves your library, progress, categories, history, server addresses and settings. Passwords, keys and downloaded chapters aren't included.") }
             Section {
                 Button("Restore from a Backup", systemImage: "square.and.arrow.down") { isImporting = true }
             } footer: { Text("Restoring adds to what's here. Nothing is removed.") }
+            Section {
+                Picker("Back up automatically", selection: $app.preferences.backups) {
+                    Text("Off").tag(BackupSchedule.off); Text("Every day").tag(BackupSchedule.daily); Text("Every week").tag(BackupSchedule.weekly)
+                }
+                ForEach(saved, id: \.url) { file in
+                    Button { read(.success(file.url)) } label: {
+                        LabeledContent(file.date.formatted(date: .abbreviated, time: .shortened)) { Text("Restore").foregroundStyle(.tint) }
+                    }
+                }
+                Button("Back Up Now", action: backUpNow)
+            } header: { Text("Automatic backups") } footer: {
+                Text("The newest five stay in the Files app under On My iPhone, Tsuzuki, Backups. Anyone who can open Files can read them, and deleting Tsuzuki deletes them, so copy one elsewhere now and then.")
+            }
             if isWorking { ProgressView() }
         }
         .disabled(isWorking)
-        .navigationTitle("Backup and Restore").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Backup & Restore").navigationBarTitleDisplayMode(.inline)
+        .onAppear { saved = AutomaticBackup.files() }
         .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), document: file, contentType: .json,
                       defaultFilename: "Tsuzuki \(Date().formatted(.iso8601.year().month().day()))") { result in
             if case .success = result { app.show("Backup saved.") }
@@ -595,6 +802,19 @@ struct BackupScreen: View {
             Button("Restore") { restore(backup) }
         } message: { backup in
             Text("Made \(backup.createdAt.formatted(date: .long, time: .shortened)), with \(backup.manga.filter(\.inLibrary).count) manga in the library.")
+        }
+    }
+
+    private func backUpNow() {
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await AutomaticBackup.run(app)
+                let before = saved.count
+                saved = AutomaticBackup.files()
+                app.show(saved.isEmpty && before == 0 ? "There's nothing to back up yet." : "Backup saved.")
+            } catch { app.show(error) }
         }
     }
 
@@ -642,7 +862,7 @@ struct AboutScreen: View {
     }
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 VStack(spacing: 10) {
                     Image("AppIconPreview").resizable().frame(width: 88, height: 88).clipShape(.rect(cornerRadius: 20, style: .continuous))

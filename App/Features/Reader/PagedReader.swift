@@ -7,14 +7,17 @@ struct PagedReader: UIViewControllerRepresentable {
     let model: ReaderModel
     let onTap: (TapAction) -> Void
     let onSwipe: () -> Void
+    let onClose: (CloseGesture.Event) -> Void
 
     func makeUIViewController(context: Context) -> PagedReaderController {
         PagedReaderController(model: model, isVertical: model.direction == .vertical)
     }
 
     func updateUIViewController(_ controller: PagedReaderController, context: Context) {
+        controller.loadViewIfNeeded()
         controller.onTap = onTap
         controller.onSwipe = onSwipe
+        controller.closing?.onEvent = onClose
         // Reading these here makes SwiftUI call this again when they change.
         controller.refresh(.init(
             target: model.target, segments: model.segments.map(\.chapter.id), usesSpreads: model.usesSpreads, offset: model.settings.offsetSpreads,
@@ -41,6 +44,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private var needsRefresh = false
     var onTap: (TapAction) -> Void = { _ in }
     var onSwipe: () -> Void = {}
+    private(set) var closing: CloseGesture?
 
     init(model: ReaderModel, isVertical: Bool) {
         self.model = model
@@ -70,6 +74,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         single.delegate = self
         view.addGestureRecognizer(double)
         view.addGestureRecognizer(single)
+        closing = CloseGesture(on: view, style: pager.navigationOrientation == .vertical ? .sideways : .edgeOrDown) { [weak self] in
+            guard let self else { return false }
+            return model.app.preferences.swipeToClose && visible?.isZoomed != true && !isMoving
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

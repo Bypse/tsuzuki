@@ -80,6 +80,9 @@ extension LibraryStore {
             .reduce(into: [:]) { $0[$1["mangaID"]] = $1["total"] }
     }
 
+    /// Chapters whose progress servers haven't received.
+    public static func waitingToSync(_ db: Database) throws -> Int { try Chapter.filter(Column("needsSync") == true).fetchCount(db) }
+
     // MARK: Removing with a way back
 
     static func clearHistory(_ db: Database, manga id: String) throws -> HistoryRemoval {

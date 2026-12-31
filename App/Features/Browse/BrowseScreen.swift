@@ -2,52 +2,212 @@ import LibraryKit
 import SourceKit
 import SwiftUI
 
+struct SourceRoute: Hashable {
+    let id: SourceID
+    var showsLatest = false
+}
+
+func languageName(_ code: String) -> String {
+    ["all", "", "other", "localsourcelang"].contains(code) ? "Multi" : Locale.current.localizedString(forIdentifier: code) ?? code
+}
+
 struct BrowseScreen: View {
     @Environment(AppModel.self) private var app
+    @State private var section = Part.sources
     @State private var query = ""
     @State private var searched = ""
+    @State private var isSearching = false
+
+    enum Part: String, CaseIterable { case sources, extensions, migrate }
 
     var body: some View {
         MangaStack {
             Group {
-                if searched.isEmpty { sourceList } else { GlobalSearch(query: searched).id(searched) }
+                if !searched.isEmpty { GlobalSearch(query: searched).id(searched) } else {
+                    ScrollView {
+                        VStack(spacing: 18) {
+                            picker
+                            switch section {
+                            case .sources: SourceList()
+                            case .extensions: ExtensionList(query: query)
+                            case .migrate: MigrationSources()
+                            }
+                        }
+                        .padding(.horizontal, 16).padding(.bottom, 20).frame(maxWidth: 760).frame(maxWidth: .infinity)
+                    }
+                    .refreshable { for server in app.extensions.servers { await app.extensions.load(server, refreshing: section == .extensions) } }
+                }
             }
-            .navigationTitle("Browse")
-            .searchable(text: $query, prompt: "Search every source")
-            .onSubmit(of: .search) { searched = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .searchField($query, isShown: $isSearching, prompt: section == .extensions ? "Search extensions" : "Search every source") {
+                if section != .extensions { searched = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
             .onChange(of: query) { if query.isEmpty { searched = "" } }
-            .navigationDestination(for: SourceID.self) { SourceScreen(sourceID: $0) }
-            .navigationDestination(for: Server.self) { ExtensionsScreen(server: $0) }
+            .onChange(of: section) { (query, searched, isSearching) = ("", "", false) }
+            .mainHeader("Browse")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Search", systemImage: "magnifyingglass") { isSearching = true } }
+                if section == .extensions, let server = app.extensions.servers.first {
+                    ToolbarItem(placement: .topBarTrailing) { RepositoriesButton(server: server, others: Array(app.extensions.servers.dropFirst())) }
+                }
+                ToolbarItem(placement: .topBarTrailing) { LanguageMenu() }
+            }
+            .navigationDestination(for: SourceRoute.self) { SourceScreen(sourceID: $0.id, showsLatest: $0.showsLatest) }
+            .navigationDestination(for: OptionsRoute.self) { SourceOptionsScreen(sourceID: $0.source) }
+            .navigationDestination(for: MigrationList.self) { MigrationListScreen(sourceID: $0.source) }
             .themedBackground()
         }
     }
 
-    private var sourceList: some View {
-        List {
-            Section("Sources") {
-                ForEach(app.sources.filter { $0.kind != .suwayomi }, id: \.id) { row($0) }
+    private var picker: some View {
+        let updates = app.extensions.updateCount
+        return Picker("Section", selection: $section) {
+            Text("Sources").tag(Part.sources)
+            Text(updates > 0 ? "Extensions (\(updates))" : "Extensions").tag(Part.extensions)
+            Text("Migrate").tag(Part.migrate)
+        }
+        .pickerStyle(.segmented).controlSize(.large)
+    }
+}
+
+/// Hides languages someone doesn't read, for sources and extensions alike.
+private struct LanguageMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var app = app
+        let codes = Set(app.sources.map(\.language) + app.extensions.lists.values.joined().map(\.lang)).filter { languageName($0) != "Multi" }
+            .sorted { languageName($0) < languageName($1) }
+        Menu("Languages", systemImage: "translate") {
+            if codes.isEmpty { Text("Your sources cover several languages") } else {
+                Button("Show All") { app.preferences.hiddenLanguages = [] }
+                Button("Hide All") { app.preferences.hiddenLanguages = Set(codes) }
+                Divider()
             }
-            ForEach(app.servers.filter { $0.kind == .suwayomi }) { server in
-                Section(server.name) {
-                    ForEach(app.sources.filter { $0.id.rawValue.hasPrefix("suwayomi:\(server.id):") }, id: \.id) { row($0) }
-                    NavigationLink(value: server) { Label("Extensions", systemImage: "puzzlepiece.extension") }
-                }
+            ForEach(codes, id: \.self) { code in
+                Toggle(languageName(code), isOn: Binding(get: { !app.preferences.hiddenLanguages.contains(code) }, set: { on in
+                    if on { app.preferences.hiddenLanguages.remove(code) } else { app.preferences.hiddenLanguages.insert(code) }
+                }))
             }
-            Section {
-                NavigationLink { ServersScreen() } label: { Label("Add a Server", systemImage: "plus") }
-            } footer: { Text("Connect Suwayomi to use Tachiyomi extensions, or Komga and Kavita to read your own collection.") }
+        }
+        .menuActionDismissBehavior(.disabled)
+    }
+}
+
+// MARK: - Sources
+
+private struct SourceList: View {
+    @Environment(AppModel.self) private var app
+    @State private var editing: Server?
+
+    private struct Block: Identifiable { let id: String; let sources: [any MangaSource] }
+
+    private var blocks: [Block] {
+        let pinned = Set(app.preferences.pinnedSources)
+        let visible = app.sources.filter { !app.preferences.hiddenLanguages.contains($0.language) }
+        var result: [Block] = []
+        if let last = app.preferences.lastSource, let source = app.sources.first(where: { $0.id.rawValue == last }) {
+            result.append(Block(id: "Last used", sources: [source]))
+        }
+        let favorites = app.sources.filter { pinned.contains($0.id.rawValue) }
+        if !favorites.isEmpty { result.append(Block(id: "Pinned", sources: favorites)) }
+        let others = Dictionary(grouping: visible.filter { !pinned.contains($0.id.rawValue) }) { languageName($0.language) }
+        let mine = languageName(Locale.current.language.languageCode?.identifier ?? "en")
+        let order = others.keys.sorted { a, b in
+            func rank(_ name: String) -> Int { name == "Multi" ? 0 : name == mine ? 1 : 2 }
+            return (rank(a), a) < (rank(b), b)
+        }
+        return result + order.map { name in
+            Block(id: name, sources: (others[name] ?? []).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
         }
     }
 
-    private func row(_ source: any MangaSource) -> some View {
-        NavigationLink(value: source.id) {
-            Label {
-                VStack(alignment: .leading) {
-                    Text(source.name)
-                    if source.name != source.kind.name { Text(source.kind.name).font(.caption).foregroundStyle(.secondary) }
-                }
-            } icon: { Image(systemName: source.kind.symbol) }
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 6) {
+            ForEach(blocks) { block in
+                RowHeading(block.id).padding(.top, 12).padding(.bottom, 4)
+                ForEach(block.sources, id: \.id) { row($0) }
+            }
+            NavigationLink(value: Page.servers) {
+                Label("Add a Server", systemImage: "plus").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, minHeight: 50).background(.fill.tertiary, in: .rect(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(.plain).padding(.top, 18)
+            Text("Connect Suwayomi to use Tachiyomi extensions, or Komga and Kavita to read your own collection.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
+        .sheet(item: $editing) { ServerForm(kind: $0.kind, server: $0) }
+    }
+
+    private func row(_ source: any MangaSource) -> some View {
+        let isPinned = app.preferences.pinnedSources.contains(source.id.rawValue)
+        return HStack(spacing: 0) {
+            NavigationLink(value: SourceRoute(id: source.id)) {
+                HStack(spacing: 14) {
+                    SourceIcon(source: source)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.name).font(.body.weight(.medium)).lineLimit(1)
+                        Text([languageName(source.language), source.isAdult ? "18+" : nil].compactMap(\.self).joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(minHeight: 58).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            settings(source)
+            RowButton(title: isPinned ? "Unpin \(source.name)" : "Pin \(source.name)", symbol: isPinned ? "pin.fill" : "pin", isOn: isPinned) {
+                app.haptic()
+                withAnimation(.snappy) {
+                    if isPinned { app.preferences.pinnedSources.removeAll { $0 == source.id.rawValue } } else { app.preferences.pinnedSources.append(source.id.rawValue) }
+                }
+            }
+            if source.supportsLatest {
+                NavigationLink(value: SourceRoute(id: source.id, showsLatest: true)) { icon("Latest from \(source.name)", "sparkles") }
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func settings(_ source: any MangaSource) -> some View {
+        switch source.kind {
+        case .mangaDex: NavigationLink(value: Page.mangaDex) { icon("\(source.name) Settings", "gearshape.fill") }.buttonStyle(.plain)
+        case .komga, .kavita:
+            if let server = app.servers.first(where: { source.id.rawValue.hasSuffix(":\($0.id)") }) {
+                RowButton(title: "\(source.name) Settings", symbol: "gearshape.fill") { editing = server }
+            }
+        case .suwayomi:
+            if source.hasOptions { NavigationLink(value: OptionsRoute(source: source.id)) { icon("\(source.name) Settings", "gearshape.fill") }.buttonStyle(.plain) }
+        }
+    }
+
+    private func icon(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol).labelStyle(.iconOnly).font(.title3).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(.rect)
+    }
+}
+
+/// The source's own icon, or a symbol for the kind of service.
+struct SourceIcon: View {
+    let source: any MangaSource
+    var body: some View { RemoteIcon(icon: source.icon, source: source, symbol: source.kind.symbol, color: source.kind.color) }
+}
+
+struct RemoteIcon: View {
+    @Environment(AppModel.self) private var app
+    let icon: ImageRef?
+    let source: (any MangaSource)?
+    let symbol: String
+    let color: Color
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image { Image(uiImage: image).resizable().scaledToFill() } else {
+                color.overlay { Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(.white) }
+            }
+        }
+        .frame(width: 42, height: 42).clipShape(.rect(cornerRadius: 9, style: .continuous)).accessibilityHidden(true)
+        .task(id: icon) { if let icon { image = try? await app.images.image(icon, style: ImageStyle(maxWidth: 200), from: source) } }
     }
 }
 
@@ -59,23 +219,28 @@ private struct GlobalSearch: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
-                ForEach(app.sources, id: \.id) { SourceResults(source: $0, query: query) }
+                ForEach(app.sources.filter { !app.preferences.hiddenLanguages.contains($0.language) }, id: \.id) { SourceResults(source: $0, query: query) }
             }
             .padding(.vertical, 12)
         }
     }
 }
 
-private struct SourceResults: View {
+struct SourceResults: View {
     @Environment(AppModel.self) private var app
     let source: any MangaSource
     let query: String
+    /// A manga to leave out, by its identifier.
+    var excluded: String?
+    var busy: String?
+    /// Set to choose a result instead of opening it.
+    var choose: ((MangaSummary) -> Void)?
     @State private var results: [MangaSummary]?
     @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            NavigationLink(value: source.id) {
+            NavigationLink(value: SourceRoute(id: source.id)) {
                 HStack {
                     Text(source.name).font(.title3.weight(.semibold))
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -90,7 +255,7 @@ private struct SourceResults: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         if let results {
-                            ForEach(results) { BrowseCell(summary: $0, source: source.id).frame(width: 112) }
+                            ForEach(results) { cell($0).frame(width: 112) }
                         } else {
                             ForEach(0..<5, id: \.self) { _ in CoverCell(title: "Loading", cover: nil, source: source.id).frame(width: 112) }
                                 .redacted(reason: .placeholder)
@@ -103,10 +268,29 @@ private struct SourceResults: View {
         }
         .task {
             guard results == nil else { return }
-            do { results = try await source.search(query, filters: [], page: 0).items } catch {
+            do {
+                results = try await source.search(query, filters: [], page: 0).items
+                    .filter { ItemKey(source: source.id, remoteID: $0.id).description != excluded }
+            } catch {
                 if !error.isCancellation { problem = error.explanation }
             }
         }
+    }
+
+    @ViewBuilder
+    private func cell(_ item: MangaSummary) -> some View {
+        if let choose {
+            Button { choose(item) } label: {
+                CoverCell(title: item.title, cover: item.cover, source: source.id, width: 112)
+                    .overlay(alignment: .top) {
+                        if busy == ItemKey(source: source.id, remoteID: item.id).description {
+                            Color.black.opacity(0.5).aspectRatio(Metrics.coverRatio, contentMode: .fit).overlay { ProgressView().tint(.white) }
+                                .clipShape(.rect(cornerRadius: app.preferences.coverCorners, style: .continuous))
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+        } else { BrowseCell(summary: item, source: source.id) }
     }
 }
 
@@ -126,9 +310,10 @@ struct BrowseCell: View {
             Button(isSaved ? "Remove from Library" : "Add to Library", systemImage: isSaved ? "bookmark.slash" : "bookmark") {
                 Task {
                     do {
+                        if isSaved { await app.removeFromLibrary([route.id]); return }
                         let manga = try await app.store.remember(summary, from: source)
-                        try await app.store.setInLibrary(!isSaved, manga: [manga.id])
-                        if !isSaved { try await app.refresh(manga) }
+                        await app.addToLibrary([manga.id])
+                        try await app.refresh(manga)
                     } catch { app.show(error) }
                 }
             }
@@ -145,7 +330,12 @@ struct SourceScreen: View {
 
     private enum Mode: Hashable { case popular, latest, search }
 
-    @State private var mode = Mode.popular
+    init(sourceID: SourceID, showsLatest: Bool = false) {
+        self.sourceID = sourceID
+        _mode = State(initialValue: showsLatest ? .latest : .popular)
+    }
+
+    @State private var mode: Mode
     @State private var query = ""
     @State private var searched = ""
     @State private var filters: [SourceFilter] = []
@@ -213,6 +403,7 @@ struct SourceScreen: View {
                 mode = .search
             }
         }
+        .onAppear { app.preferences.lastSource = sourceID.rawValue }
         .refreshable { reload += 1 }
         .task(id: Request(mode: mode, query: searched, filters: filters, reload: reload)) { await loadFirst(source) }
         .observing($saved) { try LibraryStore.savedIDs($0) }

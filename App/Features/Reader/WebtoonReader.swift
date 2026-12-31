@@ -7,12 +7,16 @@ struct WebtoonReader: UIViewControllerRepresentable {
     let model: ReaderModel
     let onTap: (TapAction) -> Void
     let onSwipe: () -> Void
+    let onClose: (CloseGesture.Event) -> Void
 
     func makeUIViewController(context: Context) -> WebtoonController { WebtoonController(model: model) }
 
     func updateUIViewController(_ controller: WebtoonController, context: Context) {
+        controller.loadViewIfNeeded()
         controller.onTap = onTap
         controller.onSwipe = onSwipe
+        controller.closing?.onEvent = onClose
+        controller.setAutoScroll(model.isAutoScrolling)
         controller.refresh(target: model.target, segments: model.segments.map(\.chapter.id), style: model.style,
                            margin: model.settings.webtoonMargin, failures: model.failures)
     }
@@ -84,6 +88,9 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     private var pinchStart: CGFloat = 1
     var onTap: (TapAction) -> Void = { _ in }
     var onSwipe: () -> Void = {}
+    private(set) var closing: CloseGesture?
+    private var autoScroll: CADisplayLink?
+    private var autoScrollRemainder: CGFloat = 0
 
     init(model: ReaderModel) {
         self.model = model
@@ -115,6 +122,42 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
         single.require(toFail: double)
         single.delegate = self
         for gesture in [double, single, UIPinchGestureRecognizer(target: self, action: #selector(pinched))] { view.addGestureRecognizer(gesture) }
+        closing = CloseGesture(on: view, style: .sideways) { [weak self] in
+            guard let self else { return false }
+            return model.app.preferences.swipeToClose && layout.scale <= 1.01
+        }
+    }
+
+    // MARK: Hands-free scrolling
+
+    func setAutoScroll(_ on: Bool) {
+        guard on != (autoScroll != nil) else { return }
+        autoScroll?.invalidate()
+        autoScroll = nil
+        guard on else { return }
+        // The link keeps its target alive, so it points at a small helper instead of this controller.
+        let link = CADisplayLink(target: LinkTarget { [weak self] in self?.autoScrollStep($0) }, selector: #selector(LinkTarget.fire))
+        link.add(to: .main, forMode: .common)
+        autoScroll = link
+    }
+
+    private func autoScrollStep(_ link: CADisplayLink) {
+        guard !collection.isTracking, !collection.isDecelerating, !items.isEmpty else { return }
+        autoScrollRemainder += min(0.05, link.targetTimestamp - link.timestamp) * model.app.preferences.autoScrollSpeed
+        // Whole pixels only, or slow speeds would round down to nothing.
+        let pixel = 1 / max(1, traitCollection.displayScale), step = (autoScrollRemainder / pixel).rounded(.down) * pixel
+        guard step > 0 else { return }
+        autoScrollRemainder -= step
+        let old = collection.contentOffset.y
+        setOffset(old + step)
+        report()
+        if collection.contentOffset.y <= old { model.isAutoScrolling = false }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        model.isAutoScrolling = false
+        setAutoScroll(false)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -352,6 +395,13 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     @objc private func keyPressed(_ command: UIKeyCommand) {
         step([UIKeyCommand.inputUpArrow, UIKeyCommand.inputLeftArrow].contains(command.input) ? -0.8 : 0.8)
     }
+}
+
+@MainActor
+private final class LinkTarget: NSObject {
+    private let action: (CADisplayLink) -> Void
+    init(_ action: @escaping (CADisplayLink) -> Void) { self.action = action }
+    @objc func fire(_ link: CADisplayLink) { action(link) }
 }
 
 private final class StripCell: UICollectionViewCell {

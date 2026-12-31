@@ -33,6 +33,7 @@ struct TsuzukiApp: App {
                 Task {
                     await app.lock.unlock()
                     await app.syncProgress()
+                    await app.opened()
                 }
             default: break
             }
@@ -44,19 +45,22 @@ struct TsuzukiApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
-    @State private var tab = AppTab.library
+    @State private var tab: AppTab?
     @State private var updates = 0
 
-    enum AppTab: Hashable { case library, updates, browse, history, more }
+    private var selection: Binding<AppTab> { Binding(get: { tab ?? app.preferences.startTab }, set: { tab = $0 }) }
+
+    private func label(_ tab: AppTab) -> some View { Label(tab.name, systemImage: tab.symbol) }
 
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("Library", systemImage: "books.vertical.fill", value: .library) { LibraryScreen { tab = .browse } }
-            Tab("Updates", systemImage: "sparkles", value: .updates) { UpdatesScreen() }.badge(updates)
-            Tab("Browse", systemImage: "safari.fill", value: .browse) { BrowseScreen() }
-            Tab("History", systemImage: "clock.fill", value: .history) { HistoryScreen() }
-            Tab("More", systemImage: "ellipsis", value: .more) { MoreScreen() }
+        TabView(selection: selection) {
+            Tab(value: .library) { LibraryScreen { tab = .browse } } label: { label(.library) }
+            Tab(value: .updates) { UpdatesScreen() } label: { label(.updates) }.badge(updates)
+            Tab(value: .browse) { BrowseScreen() } label: { label(.browse) }.badge(app.extensions.updateCount)
+            Tab(value: .history) { HistoryScreen() } label: { label(.history) }
+            Tab(value: .more) { MoreScreen() } label: { label(.more) }
         }
+        .onAppear { if tab == nil { tab = app.preferences.startTab } }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(app.preferences.accent.color)
         .overlay(alignment: .top) { NoticeView() }
@@ -95,16 +99,25 @@ private struct NoticeView: View {
     var body: some View {
         ZStack {
             if let notice = app.notice {
-                Label(notice.text, systemImage: notice.symbol)
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                HStack(spacing: 14) {
+                    Label(notice.text, systemImage: notice.symbol).font(.subheadline.weight(.medium))
+                    if let undo = notice.undo {
+                        Button("Undo") {
+                            app.notice = nil
+                            Task { do { try await undo() } catch { app.show(error) } }
+                        }
+                        .font(.subheadline.weight(.bold)).buttonStyle(.plain).foregroundStyle(.tint)
+                        .padding(.vertical, 6).contentShape(.rect)
+                    }
+                }
+                    .padding(.horizontal, 18).padding(.vertical, notice.undo == nil ? 12 : 6)
                     .glassEffect(.regular, in: .rect(cornerRadius: 24))
                     .padding(.horizontal, 20).padding(.top, 6)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .onTapGesture { app.notice = nil }
                     .task(id: notice.id) {
                         AccessibilityNotification.Announcement(notice.text).post()
-                        try? await Task.sleep(for: .seconds(4))
+                        try? await Task.sleep(for: .seconds(notice.undo == nil ? 4 : 7))
                         if !Task.isCancelled, app.notice?.id == notice.id { app.notice = nil }
                     }
             }

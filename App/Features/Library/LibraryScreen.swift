@@ -25,6 +25,9 @@ struct LibraryScreen: View {
     @State private var selection: Set<String>?
     @State private var sheet: Sheet?
     @State private var confirmsRemoval = false
+    @State private var removing: [String] = []
+    @State private var isSearching = false
+    @State private var reading: ReaderRequest?
 
     private enum Sheet: Identifiable {
         case categories, assign([String])
@@ -47,7 +50,8 @@ struct LibraryScreen: View {
                     if items.isEmpty { empty } else { library }
                 } else { Color.clear }
             }
-            .navigationTitle(selection.map { $0.isEmpty ? "Select Manga" : "\($0.count) Selected" } ?? "Library")
+            .searchField($query, isShown: $isSearching, prompt: "Title or author")
+            .mainHeader(selection.map { $0.isEmpty ? "Select Manga" : "\($0.count) Selected" } ?? "Library")
             .toolbar { toolbar }
             .toolbarVisibility(selection == nil ? .automatic : .hidden, for: .tabBar)
             .themedBackground()
@@ -58,6 +62,7 @@ struct LibraryScreen: View {
                 }
             }
         }
+        .fullScreenCover(item: $reading) { ReaderScreen(request: $0).environment(app) }
         .observing($items) { try LibraryStore.library($0) }
         .observing($categories) { try LibraryStore.categories($0) }
         .observing($memberships) { try LibraryStore.memberships($0) }
@@ -100,18 +105,29 @@ struct LibraryScreen: View {
                                       downloaded: app.preferences.showDownloadBadges ? item.downloaded : 0,
                                       isCompact: app.preferences.libraryLayout == .compact)
                         }
+                        .overlay(alignment: .top) { if app.preferences.showContinueButton, selection == nil, item.unread > 0 { continueButton(item.manga) } }
                     }
                 }
             }
         }
-        .searchable(text: $query, prompt: "Title or author")
         .refreshable { await app.updater.run() }
         .animation(.snappy, value: app.preferences.libraryLayout)
         .safeAreaInset(edge: .bottom) { if let selection { selectionBar(selection) } }
         .confirmationDialog("Remove from library?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { remove() }
+            Button("Remove", role: .destructive) { remove(removing) }
         } message: { Text("Reading progress and downloads are kept.") }
     }
+
+    /// Sits on the cover's lower corner, outside the link so that it can be tapped on its own.
+    private func continueButton(_ manga: Manga) -> some View {
+        Color.clear.aspectRatio(Metrics.coverRatio, contentMode: .fit).allowsHitTesting(false).overlay(alignment: .bottomTrailing) {
+            Button("Continue \(manga.title)", systemImage: "play.fill") { Task { reading = await app.resumeRequest(manga) } }
+                .labelStyle(.iconOnly).font(.footnote).foregroundStyle(.white).frame(width: 32, height: 32).background(.black.opacity(0.65), in: .circle)
+                .frame(width: 44, height: 44).contentShape(.rect).buttonStyle(.plain)
+        }
+    }
+
+    private func count(_ id: String?) -> Int { (items ?? []).count { id == nil || memberships[$0.id]?.contains(id!) == true } }
 
     private var categoryBar: some View {
         ScrollView(.horizontal) {
@@ -127,7 +143,7 @@ struct LibraryScreen: View {
     private func chip(_ name: String, id: String?) -> some View {
         let isOn = category == id
         return Button { withAnimation(.snappy) { category = id } } label: {
-            Text(name).font(.subheadline.weight(.medium))
+            Text(app.preferences.showCategoryCounts ? "\(name)  \(count(id))" : name).font(.subheadline.weight(.medium))
                 .foregroundStyle(isOn ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: .capsule)
@@ -161,7 +177,7 @@ struct LibraryScreen: View {
                     Button("Select", systemImage: "checkmark.circle") { selection = [item.id] }
                     Divider()
                     Button("Remove from Library", systemImage: "bookmark.slash", role: .destructive) {
-                        Task { try? await app.store.setInLibrary(false, manga: [item.id]) }
+                        askToRemove([item.id])
                     }
                 }
         }
@@ -176,7 +192,7 @@ struct LibraryScreen: View {
                 Spacer()
                 Button("Categories", systemImage: "folder") { sheet = .assign(Array(ids)) }
                 Spacer()
-                Button("Remove", systemImage: "bookmark.slash", role: .destructive) { confirmsRemoval = true }
+                Button("Remove", systemImage: "bookmark.slash", role: .destructive) { askToRemove(Array(ids)) }
             }
             .labelStyle(.iconOnly).font(.title3)
             .padding(.horizontal, 26).padding(.vertical, 14)
@@ -191,12 +207,13 @@ struct LibraryScreen: View {
         @Bindable var app = app
         if let selection {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { self.selection = nil } }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .topBarTrailing) {
                 let all = Set(shown.map(\.id))
                 Button(selection == all ? "Deselect All" : "Select All") { self.selection = selection == all ? [] : all }
             }
         } else if items?.isEmpty == false {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .topBarTrailing) { Button("Search", systemImage: "magnifyingglass") { isSearching = true } }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu("Filter and Sort", systemImage: filter.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease") {
                     Section("Show only") {
                         Toggle("Unread", isOn: $filter.unread)
@@ -213,7 +230,7 @@ struct LibraryScreen: View {
                     }
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu("More", systemImage: "ellipsis") {
                     Button("Select", systemImage: "checkmark.circle") { self.selection = [] }
                     Button("Check for Updates", systemImage: "arrow.clockwise") { Task { await app.updater.run() } }
@@ -248,10 +265,14 @@ struct LibraryScreen: View {
         app.show("Added to downloads.", symbol: "arrow.down.circle.fill")
     }
 
-    private func remove() {
-        let ids = Array(selection ?? [])
+    private func askToRemove(_ ids: [String]) {
+        removing = ids
+        if app.preferences.confirmsRemoval { confirmsRemoval = true } else { remove(ids) }
+    }
+
+    private func remove(_ ids: [String]) {
         selection = nil
-        Task { do { try await app.store.setInLibrary(false, manga: ids) } catch { app.show(error) } }
+        Task { await app.removeFromLibrary(ids) }
     }
 }
 

@@ -5,62 +5,95 @@ import SwiftUI
 struct HistoryScreen: View {
     @Environment(AppModel.self) private var app
     @State private var items: [FeedItem]?
+    @State private var times: [String: Double] = [:]
+    @State private var query = ""
+    @State private var isSearching = false
     @State private var reading: ReaderRequest?
     @State private var confirmsClear = false
 
+    private var shown: [FeedItem] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        return (items ?? []).filter { text.isEmpty || $0.manga.title.localizedStandardContains(text) }
+    }
+
     var body: some View {
+        @Bindable var app = app
         MangaStack {
             Group {
                 if let items, items.isEmpty {
                     ContentUnavailableView("Nothing read yet", systemImage: "clock",
                                            description: Text("Chapters you open appear here, so you can pick up where you left off."))
-                } else {
-                    List {
-                        ForEach(byDay(items ?? []) { $0.chapter.readAt }, id: \.day) { group in
-                            Section(dayTitle(group.day)) {
-                                ForEach(group.items) { item in
-                                    FeedRow(item: item, caption: caption(item)) { resume(item) }
-                                        .swipeActions {
-                                            Button("Remove", systemImage: "trash", role: .destructive) {
-                                                Task { try? await app.store.clearHistory(manga: [item.manga.id]) }
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                }
+                } else if items != nil, shown.isEmpty { ContentUnavailableView.search(text: query) } else { list }
             }
-            .navigationTitle("History")
+            .searchField($query, isShown: $isSearching, prompt: "Search history")
+            .mainHeader("History")
             .toolbar {
-                ToolbarItem { NavigationLink { StatsScreen() } label: { Label("Statistics", systemImage: "chart.bar.fill") } }
-                ToolbarItem {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(app.preferences.incognito ? "Turn Off Incognito" : "Turn On Incognito", systemImage: "eyeglasses") {
+                        app.preferences.incognito.toggle()
+                        app.haptic()
+                        app.show(app.preferences.incognito ? "Incognito is on. Reading isn't saved." : "Incognito is off.", symbol: "eyeglasses")
+                    }
+                    .tint(app.preferences.incognito ? app.preferences.accent.color : .primary)
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) { Button("Search", systemImage: "magnifyingglass") { isSearching = true } }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Clear History", systemImage: "trash") { confirmsClear = true }.disabled(items?.isEmpty != false)
                 }
             }
             .confirmationDialog("Clear all history?", isPresented: $confirmsClear, titleVisibility: .visible) {
-                Button("Clear History", role: .destructive) { Task { try? await app.store.clearHistory() } }
-            } message: { Text("This also resets your statistics. Read marks and saved pages are kept.") }
+                Button("Clear History", role: .destructive) { Task { do { try await app.store.clearHistory() } catch { app.show(error) } } }
+            } message: { Text("This also resets your reading insights and can't be undone. Read marks and saved pages are kept.") }
             .themedBackground()
         }
         .observing($items) { try LibraryStore.history($0) }
+        .observing($times) { try LibraryStore.readingTimes($0) }
         .fullScreenCover(item: $reading) { ReaderScreen(request: $0).environment(app) }
     }
 
-    private func caption(_ item: FeedItem) -> String {
+    private var list: some View {
+        List {
+            ForEach(Feed.byDay(shown) { $0.chapter.readAt }, id: \.day) { day in
+                Section {
+                    ForEach(day.items) { row($0) }
+                } header: { RowHeading(dayTitle(day.day, relative: app.preferences.relativeDates)) }
+            }
+        }
+        .listStyle(.plain)
+    }
+
+    private func row(_ item: FeedItem) -> some View {
         let chapter = item.chapter
-        let place = chapter.isStarted ? "page \(chapter.lastPage + 1)" + (chapter.pageCount.map { " of \($0)" } ?? "") : chapter.isRead ? "finished" : nil
-        return [chapter.name, place, chapter.readAt?.formatted(date: .omitted, time: .shortened)].compactMap(\.self).joined(separator: " · ")
+        let done = chapter.isRead && !chapter.hasPlace ? 1 : Double(chapter.lastPage + 1) / Double(max(1, chapter.pageCount ?? 1))
+        return FeedRow(manga: item.manga) { resume(item) } detail: {
+            HStack(spacing: 7) {
+                ProgressRing(value: done)
+                Text([chapter.name, chapter.subtitle].compactMap(\.self).joined(separator: " · "))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(chapter.name).accessibilityValue("\(Int(min(1, done) * 100)) percent read")
+        } extra: {
+            HStack(spacing: 6) {
+                if let date = chapter.readAt { Text(date.formatted(date: .omitted, time: .shortened)) }
+                if let seconds = times[item.manga.id], seconds >= 60 {
+                    Text("·").accessibilityHidden(true)
+                    Image(systemName: "book").imageScale(.small).accessibilityHidden(true)
+                    Text(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .narrow))).accessibilityLabel("Time spent reading")
+                        .accessibilityValue(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .wide)))
+                }
+            }
+            .font(.footnote).foregroundStyle(.secondary).padding(.top, 1)
+        } trailing: {
+            RowButton(title: "Remove from History", symbol: "trash") { Task { await app.removeFromHistory(item.manga) } }
+        }
     }
 
     /// Continues with the next chapter when the last one was finished.
     private func resume(_ item: FeedItem) {
         Task {
-            let id = item.manga.id
-            let chapters = ((try? await app.store.read { try LibraryStore.chapters($0, of: id) }) ?? []).map(\.chapter)
-            let next = item.chapter.isRead && !item.chapter.isStarted ? LibraryStore.resumeChapter(in: chapters) : nil
-            reading = ReaderRequest(manga: item.manga, chapterID: (next ?? item.chapter).id)
+            let next = item.chapter.isRead && !item.chapter.hasPlace ? await app.resumeRequest(item.manga) : nil
+            reading = next ?? ReaderRequest(manga: item.manga, chapterID: item.chapter.id)
         }
     }
 }
@@ -106,7 +139,7 @@ struct StatsScreen: View {
             }
             .padding(16).frame(maxWidth: 700).frame(maxWidth: .infinity)
         }
-        .navigationTitle("Statistics")
+        .navigationTitle("Reading Insights").navigationBarTitleDisplayMode(.inline)
         .observing($stats) { try LibraryStore.stats($0) }
         .themedBackground()
     }

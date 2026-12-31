@@ -2,6 +2,10 @@ import LibraryKit
 import SourceKit
 import SwiftUI
 
+/// How far a list has scrolled. Kept apart so that only the views using it redraw.
+@MainActor @Observable
+private final class ScrollPosition { var y: CGFloat = 0 }
+
 struct ChapterFilter: Equatable {
     var unread = false, downloaded = false, bookmarked = false
     var group: String?
@@ -18,6 +22,7 @@ struct MangaScreen: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.navigate) private var navigate
     let route: MangaRoute
 
     @State private var manga: Manga?
@@ -32,28 +37,41 @@ struct MangaScreen: View {
     @State private var sheet: Sheet?
     @State private var showsFullSynopsis = false
     @State private var titleIsHidden = false
+    @State private var position = ScrollPosition()
+    @State private var hasOpened = false
+    @State private var confirmsRemoval = false
 
     private enum Sheet: String, Identifiable { case categories, tracking; var id: String { rawValue } }
 
     private var tint: Color { app.preferences.coverColors ? palette?.tint ?? app.preferences.accent.color : app.preferences.accent.color }
     private var all: [Chapter] { chapters.map(\.chapter) }
     private var shown: [ChapterItem] {
-        let matches = chapters.filter(filter.matches)
+        let releases = app.preferences.hidesDuplicateChapters && filter.group == nil ? Feed.hidingDuplicates(chapters) : chapters
+        let matches = releases.filter(filter.matches)
         return oldestFirst ? matches.reversed() : matches
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                header
-                if let manga { details(manga) }
+        List {
+            Group {
+                VStack(spacing: 20) {
+                    header
+                    if let manga { details(manga) }
+                }
+                .padding(.bottom, 12).listRowSeparator(.hidden)
+                chapterList
             }
-            .padding(.bottom, 12)
-            .background(alignment: .top) { backdrop }
-            chapterList
+            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
         }
+        .listStyle(.plain).environment(\.defaultMinListRowHeight, 1)
+        .scrollContentBackground(.hidden)
+        .background(alignment: .top) { Backdrop(position: position) { backdrop } }
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .onScrollGeometryChange(for: CGFloat.self) { min(700, $0.contentOffset.y + $0.contentInsets.top) } action: { position.y = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 230 } action: { titleIsHidden = $1 }
+        .confirmationDialog("Remove from library?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { Task { await app.removeFromLibrary([route.id]) } }
+        } message: { Text("Reading progress and downloads are kept.") }
         .navigationTitle(selection.map { "\($0.count) Selected" } ?? (titleIsHidden ? route.title : ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
@@ -82,9 +100,8 @@ struct MangaScreen: View {
                 .scaledToFill().blur(radius: 46).opacity(0.5)
             if app.preferences.coverColors, let palette { palette.backdrop.opacity(0.65) }
         }
-        .frame(height: 620).frame(maxWidth: .infinity).clipped()
+        .frame(height: 560).frame(maxWidth: .infinity).clipped()
         .mask { LinearGradient(colors: [.black, .black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom) }
-        .padding(.top, -260)
         .animation(.easeOut(duration: 0.4), value: palette)
         .allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -142,7 +159,7 @@ struct MangaScreen: View {
                     }
                     .padding(.horizontal, 20)
                 }
-                .scrollIndicators(.hidden).padding(.horizontal, -20)
+                .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal).padding(.horizontal, -20)
             }
         }
         .padding(.horizontal, 20)
@@ -169,14 +186,13 @@ struct MangaScreen: View {
 
     @ViewBuilder
     private var chapterList: some View {
-        LazyVStack(spacing: 0) {
             HStack {
                 Text(chapters.count == 1 ? "1 Chapter" : "\(chapters.count) Chapters").font(.title3.weight(.semibold))
                 if isRefreshing { ProgressView().controlSize(.small) }
                 Spacer()
                 filterMenu
             }
-            .padding(.horizontal, 20).padding(.vertical, 10)
+            .padding(.horizontal, 20).padding(.vertical, 10).listRowSeparator(.hidden)
             if chapters.isEmpty {
                 if let problem { ProblemView(error: problem) { Task { await refresh() } } } else if isRefreshing || manga?.refreshedAt == nil {
                     ForEach(0..<6, id: \.self) { _ in placeholder }.redacted(reason: .placeholder)
@@ -187,10 +203,8 @@ struct MangaScreen: View {
                 ContentUnavailableView("No matching chapters", systemImage: "line.3.horizontal.decrease")
             }
             ForEach(shown) { item in
-                row(item)
-                Divider().padding(.leading, 20)
+                row(item).alignmentGuide(.listRowSeparatorLeading) { _ in 20 }.alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
-        }
     }
 
     private var placeholder: some View {
@@ -225,6 +239,13 @@ struct MangaScreen: View {
             } else { open(item.chapter) }
         } label: { ChapterRow(item: item, isSelected: isSelected) }
             .buttonStyle(.plain)
+            // Only from the right edge: swiping the other way goes back.
+            .swipeActions(edge: .trailing) {
+                if selection == nil {
+                    swipe(app.preferences.firstChapterAction, item)
+                    if app.preferences.secondChapterAction != app.preferences.firstChapterAction { swipe(app.preferences.secondChapterAction, item) }
+                }
+            }
             .contextMenu {
                 let chapter = item.chapter
                 Button(chapter.isRead ? "Mark as Unread" : "Mark as Read", systemImage: chapter.isRead ? "circle" : "checkmark.circle") {
@@ -245,6 +266,26 @@ struct MangaScreen: View {
                 Button("Select", systemImage: "checkmark.circle") { selection = [chapter.id] }
             }
             .accessibilityAddTraits(isSelected == true ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func swipe(_ action: ChapterAction, _ item: ChapterItem) -> some View {
+        let chapter = item.chapter
+        switch action {
+        case .none: EmptyView()
+        case .read:
+            Button(chapter.isRead ? "Unread" : "Read", systemImage: chapter.isRead ? "circle" : "checkmark") { setRead(!chapter.isRead, [chapter]) }.tint(.blue)
+        case .bookmark:
+            Button(chapter.isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: chapter.isBookmarked ? "bookmark.slash" : "bookmark") {
+                Task { try? await app.store.setBookmarked(!chapter.isBookmarked, chapters: [chapter.id]) }
+            }.tint(.orange)
+        case .download:
+            if item.download != nil {
+                Button("Delete Download", systemImage: "trash") { Task { await app.downloads.remove([chapter]) } }.tint(.red)
+            } else if chapter.externalURL == nil {
+                Button("Download", systemImage: "arrow.down") { Task { await app.downloads.add([chapter]) } }.tint(.indigo)
+            }
+        }
     }
 
     // MARK: Bars
@@ -308,6 +349,9 @@ struct MangaScreen: View {
                     Button("Select Chapters", systemImage: "checkmark.circle") { self.selection = [] }.disabled(chapters.isEmpty)
                     Button("Categories", systemImage: "folder") { sheet = .categories }.disabled(manga?.inLibrary != true)
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                    if let manga, manga.inLibrary {
+                        Button("Move to Another Source", systemImage: "arrow.left.arrow.right") { navigate.open(MigrationRoute(manga: manga)) }
+                    }
                     if let url = manga?.webURL {
                         ShareLink(item: url)
                         Button("Open Website", systemImage: "safari") { openURL(url) }
@@ -320,6 +364,12 @@ struct MangaScreen: View {
     // MARK: Actions
 
     private func open() async {
+        if !hasOpened {
+            hasOpened = true
+            oldestFirst = app.preferences.oldestChaptersFirst
+            filter.unread = app.preferences.onlyUnreadChapters
+            filter.downloaded = app.preferences.onlyDownloadedChapters
+        }
         do {
             let summary = MangaSummary(id: String(route.id.dropFirst(route.source.rawValue.count + 1)), title: route.title, cover: route.cover)
             let known = try await app.store.remember(summary, from: route.source)
@@ -350,11 +400,14 @@ struct MangaScreen: View {
     }
 
     private func toggleLibrary(_ manga: Manga) {
-        Task { do { try await app.store.setInLibrary(!manga.inLibrary, manga: [manga.id]) } catch { app.show(error) } }
+        if !manga.inLibrary { Task { await app.addToLibrary([manga.id]) } } else if app.preferences.confirmsRemoval { confirmsRemoval = true } else {
+            Task { await app.removeFromLibrary([manga.id]) }
+        }
     }
 
     private func setRead(_ isRead: Bool, _ chapters: [Chapter]) {
         guard let manga, !chapters.isEmpty else { return }
+        app.haptic()
         Task { await app.setRead(isRead, chapters, in: manga) }
     }
 
@@ -368,7 +421,15 @@ struct MangaScreen: View {
     }
 }
 
+/// The cover's colors behind the header, moving with the list.
+private struct Backdrop<Content: View>: View {
+    let position: ScrollPosition
+    @ViewBuilder let content: Content
+    var body: some View { content.offset(y: -max(0, position.y)).ignoresSafeArea(edges: .top) }
+}
+
 struct ChapterRow: View {
+    @Environment(AppModel.self) private var app
     let item: ChapterItem
     var isSelected: Bool?
 
@@ -405,7 +466,7 @@ struct ChapterRow: View {
         let chapter = item.chapter
         var parts: [String] = []
         if chapter.isStarted { parts.append("Page \(chapter.lastPage + 1)" + (chapter.pageCount.map { " of \($0)" } ?? "")) }
-        if let date = chapter.date { parts.append(date.formatted(.relative(presentation: .named))) }
+        if let date = chapter.date { parts.append(app.preferences.relativeDates ? date.formatted(.relative(presentation: .named)) : date.formatted(date: .abbreviated, time: .omitted)) }
         if let group = chapter.scanGroup { parts.append(group) }
         return parts.isEmpty ? " " : parts.joined(separator: " · ")
     }

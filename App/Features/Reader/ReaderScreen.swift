@@ -5,17 +5,53 @@ import SwiftUI
 struct ReaderScreen: View {
     @Environment(AppModel.self) private var app
     let request: ReaderRequest
+    @Environment(\.dismiss) private var dismiss
     @State private var model: ReaderModel?
+    @State private var drag = CloseDrag()
 
     var body: some View {
-        ZStack {
-            if let model { ReaderContent(model: model) } else { Color.black.ignoresSafeArea() }
+        GeometryReader { geometry in
+            let insets = geometry.safeAreaInsets
+            let size = CGSize(width: geometry.size.width + insets.leading + insets.trailing, height: geometry.size.height + insets.top + insets.bottom)
+            ZStack {
+                if let model { ReaderContent(model: model) { closing($0, in: size) } } else { Color.black.ignoresSafeArea() }
+            }
+            .modifier(CloseMotion(drag: drag, size: size))
         }
+        .presentationBackground(.clear)
         .task {
             guard model == nil else { return }
             let model = ReaderModel(request: request, app: app)
             self.model = model
             await model.start()
+        }
+    }
+}
+
+extension ReaderScreen {
+    /// Follows the finger, then either leaves or springs back.
+    private func closing(_ event: CloseGesture.Event, in size: CGSize) {
+        guard !drag.isClosing else { return }
+        switch event {
+        case .moved(let offset): drag.offset = offset
+        case .cancelled: withAnimation(.snappy(duration: 0.25)) { drag.offset = .zero }
+        case .released(let offset, let velocity):
+            let isDown = offset.height > offset.width
+            let (distance, speed, length) = isDown ? (offset.height, velocity.height, size.height) : (offset.width, velocity.width, size.width)
+            guard CloseGesture.closes(distance: distance, velocity: speed, length: length) else {
+                withAnimation(.snappy(duration: 0.25)) { drag.offset = .zero }
+                return
+            }
+            drag.isClosing = true
+            app.haptic()
+            withAnimation(.easeOut(duration: 0.2)) {
+                drag.offset = isDown ? CGSize(width: 0, height: size.height) : CGSize(width: size.width, height: 0)
+            } completion: {
+                // It has already left the screen, so the usual closing animation would only add a delay.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { dismiss() }
+            }
         }
     }
 }
@@ -26,6 +62,7 @@ private struct ReaderContent: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let model: ReaderModel
+    let onClose: (CloseGesture.Event) -> Void
 
     @State private var showsControls = true
     @State private var showsSettings = false
@@ -75,8 +112,8 @@ private struct ReaderContent: View {
     private var pages: some View {
         if !model.segments.isEmpty {
             switch model.direction {
-            case .webtoon: WebtoonReader(model: model, onTap: tapped, onSwipe: hideControls)
-            default: PagedReader(model: model, onTap: tapped, onSwipe: hideControls).id(model.direction)
+            case .webtoon: WebtoonReader(model: model, onTap: tapped, onSwipe: hideControls, onClose: onClose)
+            default: PagedReader(model: model, onTap: tapped, onSwipe: hideControls, onClose: onClose).id(model.direction)
             }
         }
     }
@@ -90,6 +127,11 @@ private struct ReaderContent: View {
     }
 
     private func tapped(_ action: TapAction) {
+        if model.isAutoScrolling {
+            model.isAutoScrolling = false
+            withAnimation(.snappy(duration: 0.25)) { showsControls = true }
+            return
+        }
         withAnimation(.snappy(duration: 0.25)) { showsControls = action == .menu ? !showsControls : false }
     }
 
@@ -101,7 +143,8 @@ private struct ReaderContent: View {
     private var pageNumber: some View {
         Text("\(model.currentPage + 1) / \(model.pageCount)").font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
             .padding(.horizontal, 9).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule)
-            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 4)
+            .padding(.horizontal, 12).padding(.bottom, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: app.preferences.pageNumberPosition.alignment)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 
@@ -138,6 +181,14 @@ private struct ReaderContent: View {
         let last = Double(max(1, model.pageCount - 1))
         let page = Int(sliderPage ?? Double(model.currentPage))
         return VStack(spacing: 10) {
+            if model.direction == .webtoon {
+                Button("Scroll by Itself", systemImage: "play.fill") {
+                    model.isAutoScrolling = true
+                    hideControls()
+                }
+                .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44).contentShape(.capsule)
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+            }
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     chapterButton(forward: false)
@@ -216,7 +267,8 @@ private struct ReaderSettingsSheet: View {
                     ReaderSettingsFields(settings: $model.settings, suggested: model.manga.suggestedDirection)
                     Toggle("Only for this manga", isOn: Binding(get: { model.hasOwnSettings }, set: { model.setOwnSettings($0) }))
                 } footer: {
-                    Text(model.hasOwnSettings ? "These choices apply to \(model.manga.title) only." : "These choices apply to all manga without their own settings.")
+                    Text(model.hasOwnSettings ? "These choices apply to \(model.manga.title) only." : model.manga.suggestedDirection == .webtoon ? "These choices apply to all webtoons without their own settings."
+                        : "These choices apply to all manga without their own settings.")
                 }
                 Section("Screen") { ReaderScreenFields(preferences: $app.preferences) }
             }
@@ -282,7 +334,12 @@ struct ReaderScreenFields: View {
         Picker("Tap zones", selection: $preferences.tapZones) { ForEach(TapZones.allCases, id: \.self) { Text($0.name).tag($0) } }
         if preferences.tapZones != .off { Toggle("Swap tap zones", isOn: $preferences.swapTapZones) }
         Toggle("Animate page turns", isOn: $preferences.animatesTurns)
+        Toggle("Swipe to close", isOn: $preferences.swipeToClose)
         Toggle("Show page number", isOn: $preferences.showsPageNumber)
+        if preferences.showsPageNumber {
+            Picker("Page number position", selection: $preferences.pageNumberPosition) { ForEach(PagePosition.allCases, id: \.self) { Text($0.name).tag($0) } }
+        }
+        LabeledContent("Hands-free speed") { Slider(value: $preferences.autoScrollSpeed, in: 30...400) { Text("Hands-free speed") } }
         Toggle("Keep screen on", isOn: $preferences.keepsScreenOn)
     }
 }

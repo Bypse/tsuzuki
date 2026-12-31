@@ -11,8 +11,9 @@ enum DemoMode {
     @MainActor static func makeApp() -> AppModel {
         var preferences = Preferences()
         for theme in Theme.allCases where ProcessInfo.processInfo.arguments.contains("-theme-\(theme.rawValue)") { preferences.theme = theme }
+        if ProcessInfo.processInfo.arguments.contains("-continue") { (preferences.showContinueButton, preferences.showCategoryCounts) = (true, true) }
         let images = ImagePipeline(folder: .temporaryDirectory.appending(path: "DemoImages-\(UUID().uuidString)"))
-        let app = AppModel(store: try! .inMemory(), preferences: preferences, images: images, savesPreferences: false, extraSources: [DemoSource()])
+        let app = AppModel(store: try! .inMemory(), preferences: preferences, images: images, savesPreferences: false, extraSources: [DemoSource(), DemoSource(id: SourceID(rawValue: "demo2"), name: "Second Shelf")])
         if !ProcessInfo.processInfo.arguments.contains("-empty") { Task { await seed(app) } }
         return app
     }
@@ -38,9 +39,9 @@ enum DemoMode {
 }
 
 struct DemoSource: MangaSource {
-    let id = SourceID(rawValue: "demo")
+    var id = SourceID(rawValue: "demo")
     let kind = SourceKind.komga
-    let name = "Demo Shelf"
+    var name = "Demo Shelf"
 
     private static let titles = ["The Lighthouse Below", "Paper Foxes", "Cartographer's Daughter", "Seven Quiet Winters", "Moth and Lantern", "Kitchen at Orbit 9",
                                  "The Last Tram Home", "Glass Orchard", "A Bell for Yuzu", "Tidewater Station", "Cloud Tailor", "Night Market Saints"]

@@ -100,7 +100,7 @@ private let start = Date(timeIntervalSince1970: 1_700_000_000)
             try await store.saveProgress(chapterID: id, page: 1, isFinished: false, pageCount: 9, needsSync: false, now: start + Double(index))
         }
         #expect(try await store.database.read { try LibraryStore.history($0) }.map(\.chapter.number) == [2])
-        try await store.clearHistory(manga: [manga.id])
+        _ = try await store.removeFromHistory(manga.id)
         #expect(try await store.database.read { try LibraryStore.history($0) }.isEmpty)
         #expect(try await chapters(manga).allSatisfy { $0.lastPage == 1 })
     }

@@ -13,6 +13,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var downloads = Downloader(app: self)
     @ObservationIgnored private(set) lazy var updater = LibraryUpdater(app: self)
     @ObservationIgnored private(set) lazy var tracker = AniList(app: self)
+    @ObservationIgnored private(set) lazy var extensions = ExtensionManager(app: self)
 
     var preferences: Preferences {
         didSet {
@@ -37,6 +38,10 @@ final class AppModel {
         let id = UUID()
         let text: String
         let symbol: String
+        /// Takes back what the message describes.
+        var undo: (@MainActor () async throws -> Void)?
+
+        static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
     }
 
     init(store: LibraryStore, preferences: Preferences = .load(), images: ImagePipeline = ImagePipeline(),
@@ -72,16 +77,30 @@ final class AppModel {
         await images.trim()
         try? await store.requeueInterruptedDownloads()
         downloads.resume()
+        Task { await opened() }
         await syncProgress()
         do {
             for try await servers in store.observe(LibraryStore.servers) where servers != self.servers {
                 self.servers = servers
                 rebuildSources()
+                Task { await extensions.loadAll() }
             }
         } catch { show(error) }
     }
 
-    func show(_ text: String, symbol: String = "checkmark.circle.fill") { notice = Notice(text: text, symbol: symbol) }
+    /// Upkeep to do whenever the app comes to the front.
+    func opened() async {
+        await AutomaticBackup.runIfDue(self)
+        await updater.runIfDue()
+    }
+
+    func show(_ text: String, symbol: String = "checkmark.circle.fill", undo: (@MainActor () async throws -> Void)? = nil) {
+        notice = Notice(text: text, symbol: symbol, undo: undo)
+    }
+
+    func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        if preferences.haptics { UIImpactFeedbackGenerator(style: style).impactOccurred() }
+    }
 
     func show(_ error: any Error) {
         guard !error.isCancellation else { return }
@@ -158,6 +177,44 @@ final class AppModel {
         updated.sources = try await client.sources()
         guard updated.sources != server.sources else { return }
         try await store.save(updated)
+    }
+
+    // MARK: Library
+
+    func addToLibrary(_ ids: [String]) async {
+        do {
+            try await store.setInLibrary(true, manga: ids, categories: preferences.defaultCategory.map { [$0] } ?? [])
+            haptic()
+        } catch { show(error) }
+    }
+
+    func removeFromLibrary(_ ids: [String]) async {
+        do {
+            let removal = try await store.removeFromLibrary(ids)
+            guard removal.count > 0 else { return }
+            show(removal.count == 1 ? "Removed from library." : "Removed \(removal.count) manga from library.", symbol: "bookmark.slash.fill") { [store] in
+                try await store.undo(removal)
+            }
+        } catch { show(error) }
+    }
+
+    func removeFromHistory(_ manga: Manga) async {
+        do {
+            let removal = try await store.removeFromHistory(manga.id)
+            show("Removed from history.", symbol: "trash.fill") { [store] in try await store.undo(removal) }
+        } catch { show(error) }
+    }
+
+    func readerDefaults(for manga: Manga) -> ReaderSettings {
+        manga.suggestedDirection == .webtoon ? preferences.webtoonReader : preferences.reader
+    }
+
+    /// The chapter to continue with, or nil when there's nothing left to read.
+    func resumeRequest(_ manga: Manga) async -> ReaderRequest? {
+        let id = manga.id
+        guard let chapters = try? await store.read({ try LibraryStore.chapters($0, of: id) }).map(\.chapter),
+              let next = LibraryStore.resumeChapter(in: chapters) else { return nil }
+        return ReaderRequest(manga: manga, chapterID: next.id)
     }
 
     // MARK: Reading

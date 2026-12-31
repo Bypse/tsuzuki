@@ -66,6 +66,16 @@ final class Downloader {
         } catch { app.show(error) }
     }
 
+    /// Queues chapters without restarting downloads someone paused, or retrying ones that failed.
+    func addQuietly(_ chapters: [Chapter]) async {
+        let ids = chapters.map(\.id)
+        let known = (try? await app.store.read { db in try Set(ids.filter { try Download.fetchOne(db, key: $0) != nil }) }) ?? Set(ids)
+        let new = ids.filter { !known.contains($0) }
+        guard !new.isEmpty else { return }
+        try? await app.store.enqueue(new)
+        resume()
+    }
+
     func remove(_ chapters: [Chapter]) async {
         do {
             let ids = chapters.map(\.id)

@@ -38,6 +38,8 @@ final class ReaderModel {
     /// Wide pages found so far, by chapter.
     private(set) var widePages: [String: Set<Int>] = [:]
     var usesSpreads = false
+    /// Webtoons can scroll by themselves.
+    var isAutoScrolling = false
 
     var settings: ReaderSettings { didSet { if settings != oldValue { saveSettings() } } }
     private(set) var hasOwnSettings: Bool
@@ -61,7 +63,7 @@ final class ReaderModel {
         currentChapterID = request.chapterID
         let own = request.manga.readerSettings.flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) }
         hasOwnSettings = own != nil
-        settings = own ?? app.preferences.reader
+        settings = own ?? app.readerDefaults(for: request.manga)
     }
 
     var direction: ReadingDirection { settings.direction ?? manga.suggestedDirection ?? .rightToLeft }
@@ -75,7 +77,9 @@ final class ReaderModel {
 
     func neighbor(of id: String, forward: Bool) -> Chapter? {
         guard let chapter = chapter(id) else { return nil }
-        let infos = chapters.map(\.info)
+        // Chapters already open here stay reachable, even once they count as read.
+        let skipsRead = app.preferences.skipsReadChapters
+        let infos = chapters.filter { !skipsRead || !$0.isRead || $0.id == id || segment($0.id) != nil }.map(\.info)
         let next = forward ? ChapterOrder.next(after: chapter.info, in: infos) : ChapterOrder.previous(before: chapter.info, in: infos)
         return next.flatMap { self.chapter($0.id) }
     }
@@ -130,9 +134,25 @@ final class ReaderModel {
 
     private func preload(after page: Int, in segment: Segment) {
         let (images, style, source) = (app.images, style, app.source(manga.source))
-        for ref in segment.pages.dropFirst(page + 1).prefix(4) {
+        for ref in segment.pages.dropFirst(page + 1).prefix(app.preferences.preloadedPages) {
             Task(priority: .utility) { _ = try? await images.image(ref, style: style, from: source) }
         }
+    }
+
+    /// Keeps the next few chapters saved, for manga in the library.
+    private func downloadAhead(of id: String) {
+        let count = app.preferences.downloadsAhead
+        guard count > 0, manga.inLibrary, let current = chapter(id) else { return }
+        let infos = chapters.map(\.info)
+        var next: [Chapter] = []
+        var last = current.info
+        while next.count < count, let info = ChapterOrder.next(after: last, in: infos), let chapter = chapter(info.id) {
+            next.append(chapter)
+            last = info
+        }
+        let waiting = next.filter { !$0.isRead && app.downloads.savedPages($0) == nil }
+        guard !waiting.isEmpty else { return }
+        Task { await app.downloads.addQuietly(waiting) }
     }
 
     // MARK: Position
@@ -194,6 +214,7 @@ final class ReaderModel {
         if chapterID != session.chapterID {
             endSession()
             session = Session(chapterID: chapterID)
+            downloadAhead(of: chapterID)
         }
         currentChapterID = chapterID
         currentPage = first
@@ -241,12 +262,14 @@ final class ReaderModel {
 
     func setOwnSettings(_ own: Bool) {
         hasOwnSettings = own
-        if !own { settings = app.preferences.reader }
+        if !own { settings = app.readerDefaults(for: manga) }
         saveSettings()
     }
 
     private func saveSettings() {
-        if !hasOwnSettings { app.preferences.reader = settings }
+        if !hasOwnSettings {
+            if manga.suggestedDirection == .webtoon { app.preferences.webtoonReader = settings } else { app.preferences.reader = settings }
+        }
         let (store, id, data) = (app.store, manga.id, hasOwnSettings ? try? JSONEncoder().encode(settings) : nil)
         Task {
             guard var manga = try? await store.manga(id), manga.readerSettings != data else { return }
@@ -258,6 +281,7 @@ final class ReaderModel {
     func toggleBookmark() {
         guard let index = chapters.firstIndex(where: { $0.id == currentChapterID }) else { return }
         chapters[index].isBookmarked.toggle()
+        app.haptic()
         let (store, chapter) = (app.store, chapters[index])
         Task { try? await store.setBookmarked(chapter.isBookmarked, chapters: [chapter.id]) }
     }
