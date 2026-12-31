@@ -84,6 +84,8 @@ struct ExtensionList: View {
             } else { action("Install", .install, item, server) }
         }
         .frame(minHeight: 58)
+        // A new identity when it changes, or a row that moves to another group can keep its old buttons.
+        .id("\(server.id)|\(item.id)|\(item.isInstalled)|\(item.hasUpdate)|\(item.versionName)")
     }
 
     private func action(_ title: String, _ action: SuwayomiServer.ExtensionAction, _ item: SuwayomiExtension, _ server: Server) -> some View {

@@ -163,7 +163,7 @@ private struct SourceList: View {
                 }
             }
             if source.supportsLatest {
-                NavigationLink(value: SourceRoute(id: source.id, showsLatest: true)) { icon("Latest from \(source.name)", "sparkles") }
+                NavigationLink(value: SourceRoute(id: source.id, showsLatest: true)) { icon("Latest from \(source.name)", "bolt") }
                     .buttonStyle(.plain)
             }
         }

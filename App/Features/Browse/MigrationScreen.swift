@@ -124,6 +124,7 @@ struct MigrationScreen: View {
 
     static func summary(_ preview: MigrationPreview) -> String {
         let read = preview.read == 0 ? "You haven't finished any chapters yet."
+            : preview.read == 1 ? (preview.matchedRead == 1 ? "The chapter you've read was found." : "The chapter you've read wasn't found.")
             : preview.matchedRead == preview.read ? "All \(preview.read) chapters you've read were found."
             : "\(preview.matchedRead) of the \(preview.read) chapters you've read were found."
         return "It has \(preview.newChapters) chapters; the current one has \(preview.oldChapters). \(read)\n\n"

@@ -37,13 +37,14 @@ final class CloseGesture: NSObject, UIGestureRecognizerDelegate {
         view.addGestureRecognizer(pan)
     }
 
-    nonisolated static func begins(style: Style, start: CGPoint, velocity: CGPoint) -> (closes: Bool, isDown: Bool) {
+    nonisolated static func begins(style: Style, start: CGPoint, velocity: CGPoint, width: CGFloat) -> (closes: Bool, isDown: Bool) {
         let sideways = velocity.x > 0 && velocity.x > abs(velocity.y) * 1.4
         switch style {
         case .sideways: return (sideways, false)
         case .edgeOrDown:
             let down = velocity.y > 0 && velocity.y > abs(velocity.x) * 1.4
-            return ((sideways && start.x < 32) || down, down)
+            // Wider on iPad, where dragging a window's very edge resizes it.
+            return ((sideways && start.x < max(32, width * 0.08)) || down, down)
         }
     }
 
@@ -55,7 +56,8 @@ final class CloseGesture: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer, let view = pan.view, isAllowed() else { return false }
         let location = pan.location(in: view), moved = pan.translation(in: view)
-        let result = Self.begins(style: style, start: CGPoint(x: location.x - moved.x, y: location.y - moved.y), velocity: pan.velocity(in: view))
+        let result = Self.begins(style: style, start: CGPoint(x: location.x - moved.x, y: location.y - moved.y), velocity: pan.velocity(in: view),
+                                 width: view.bounds.width)
         isDown = result.isDown
         return result.closes
     }

@@ -95,7 +95,7 @@ struct UpcomingScreen: View {
     }
 
     /// Days of the month in order, with gaps so that the first falls under its weekday.
-    static func grid(for month: Date, calendar: Calendar) -> [Date?] {
+    nonisolated static func grid(for month: Date, calendar: Calendar) -> [Date?] {
         guard let count = calendar.range(of: .day, in: .month, for: month)?.count else { return [] }
         let gap = (calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7
         return Array(repeating: nil, count: gap) + (0..<count).map { calendar.date(byAdding: .day, value: $0, to: month) }

@@ -53,6 +53,8 @@ final class ScreenTests: AppTestCase {
             app.navigationBars[name].buttons.firstMatch.tap()
             XCTAssert(app.navigationBars["More"].waitForExistence(timeout: 5))
         }
+        // Scrolling down shrinks the tab bar to one button.
+        app.swipeDown()
         tab("Browse", in: app)
         button("Add a Server", in: app).tap()
         sleep(1); snap("add-server")
@@ -85,6 +87,8 @@ final class ScreenTests: AppTestCase {
         let app = launch("-server")
         tab("Browse", in: app)
         XCTAssert(app.buttons["Night Reader (EN) Settings"].waitForExistence(timeout: 10))
+        app.buttons["Pin Night Reader (EN)"].tap()
+        XCTAssert(app.buttons["Unpin Night Reader (EN)"].waitForExistence(timeout: 5))
         sleep(1); snap("browse-server")
         app.buttons["Night Reader (EN) Settings"].tap()
         let toggle = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Data saver'")).firstMatch

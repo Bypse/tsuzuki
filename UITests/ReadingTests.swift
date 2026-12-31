@@ -103,10 +103,10 @@ final class ReadingTests: AppTestCase {
         XCTAssert(slider.waitForExistence(timeout: 10))
         sleep(1)
         // Letting go early keeps the reader open.
-        drag(app, from: CGVector(dx: 0.01, dy: 0.5), to: CGVector(dx: 0.22, dy: 0.5), hold: 0.6)
+        drag(app, from: CGVector(dx: 0.05, dy: 0.5), to: CGVector(dx: 0.22, dy: 0.5), hold: 0.6)
         sleep(1); snap("swipe-cancelled")
         XCTAssert(slider.exists)
-        drag(app, from: CGVector(dx: 0.01, dy: 0.5), to: CGVector(dx: 0.8, dy: 0.5))
+        drag(app, from: CGVector(dx: 0.05, dy: 0.5), to: CGVector(dx: 0.8, dy: 0.5))
         XCTAssert(slider.waitForNonExistence(timeout: 5))
         XCTAssert(resume.waitForExistence(timeout: 5) && resume.isHittable)
         resume.tap()
@@ -132,7 +132,7 @@ final class ReadingTests: AppTestCase {
         sleep(1)
         let before = slider.value as? String
         app.buttons["Scroll by Itself"].tap()
-        sleep(14)
+        sleep(20)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(slider.waitForExistence(timeout: 5))
         XCTAssertNotEqual(slider.value as? String, before)
@@ -145,16 +145,15 @@ final class ReadingTests: AppTestCase {
     func testChapterSwipeActions() {
         let app = launch()
         cover("Seven Quiet", in: app).tap()
-        let row = button("Chapter 24", in: app)
-        XCTAssert(row.waitForExistence(timeout: 10))
-        app.swipeUp()
-        sleep(1)
+        let row = button("Chapter 20", in: app)
+        XCTAssert(button("Chapter 24", in: app).waitForExistence(timeout: 10))
+        for _ in 0..<3 where !(row.exists && row.frame.maxY < app.frame.height * 0.7) { app.swipeUp(velocity: .slow); sleep(1) }
         XCTAssertNotEqual(row.value as? String, "Read")
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1); snap("chapter-swipe")
         app.buttons["Read"].firstMatch.tap()
-        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chapter 24' AND value == 'Read'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chapter 20' AND value == 'Read'")).firstMatch.waitForExistence(timeout: 5))
     }
 
     func testLandscapeAndReaderSettings() {

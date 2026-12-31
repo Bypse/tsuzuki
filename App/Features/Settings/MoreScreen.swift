@@ -621,7 +621,7 @@ struct DownloadsScreen: View {
     @State private var queue: [FeedItem]?
 
     var body: some View {
-        List {
+        ThemedForm {
             Section {
                 NavigationLink("Download Settings") { DownloadSettingsScreen() }
                 NavigationLink("Storage") { StorageScreen().themedBackground() }
@@ -712,7 +712,7 @@ struct StorageScreen: View {
     }
 
     var body: some View {
-        List {
+        ThemedForm {
             Section {
                 LabeledContent("Image cache", value: cacheSize.map(size) ?? "…")
                 Button("Clear Image Cache") {

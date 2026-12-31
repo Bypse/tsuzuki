@@ -76,11 +76,12 @@ import UIKit
 
     @Test func closingSwipes() {
         func begins(_ style: CloseGesture.Style, _ x: CGFloat, _ velocity: CGPoint) -> Bool {
-            CloseGesture.begins(style: style, start: CGPoint(x: x, y: 300), velocity: velocity).closes
+            CloseGesture.begins(style: style, start: CGPoint(x: x, y: 300), velocity: velocity, width: 400).closes
         }
         let right = CGPoint(x: 500, y: 60), left = CGPoint(x: -500, y: 0), down = CGPoint(x: 40, y: 500), up = CGPoint(x: 0, y: -500)
         #expect(begins(.sideways, 200, right) && !begins(.sideways, 200, left) && !begins(.sideways, 200, down))
         #expect(begins(.edgeOrDown, 5, right) && !begins(.edgeOrDown, 200, right) && begins(.edgeOrDown, 200, down) && !begins(.edgeOrDown, 200, up))
+        #expect(CloseGesture.begins(style: .edgeOrDown, start: CGPoint(x: 50, y: 0), velocity: right, width: 820).closes)
         #expect(CloseGesture.closes(distance: 200, velocity: 0, length: 400) && CloseGesture.closes(distance: 60, velocity: 900, length: 400))
         #expect(!CloseGesture.closes(distance: 60, velocity: 100, length: 400) && !CloseGesture.closes(distance: 300, velocity: -400, length: 400))
     }
