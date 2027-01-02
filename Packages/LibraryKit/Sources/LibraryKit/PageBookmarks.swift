@@ -91,6 +91,14 @@ extension LibraryStore {
         }
     }
 
+    /// File names of covers chosen from pages.
+    public static func customCovers(_ db: Database) throws -> [String] {
+        try Manga.filter(sql: "cover LIKE '%custom%'").fetchAll(db)
+            .filter(\.hasCustomCover).compactMap { $0.cover?.url.lastPathComponent }
+    }
+
+    public static func isEmpty(_ db: Database) throws -> Bool { try Manga.fetchCount(db) == 0 }
+
     /// Forgets a manga, with its chapters, progress and bookmarks. Reading statistics stay.
     public func delete(manga id: String) async throws { _ = try await database.write { try Manga.deleteOne($0, key: id) } }
 }

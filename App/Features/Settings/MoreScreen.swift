@@ -49,6 +49,7 @@ struct MoreScreen: View {
                 }
                 Section {
                     link("Reading Insights", "chart.bar") { StatsScreen() }
+                    link("Bookmarks", "bookmark") { BookmarksScreen() }
                     link("Downloads", "arrow.down.circle", detail: queue.isEmpty ? nil : "\(queue.count)") { DownloadsScreen() }
                 }
                 Section {
@@ -119,6 +120,10 @@ struct GeneralScreen: View {
 struct HelpScreen: View {
     private let topics: [(title: String, text: String)] = [
         ("Add sources", "MangaDex is built in. To use Tachiyomi extensions, run Suwayomi on a computer your phone can reach, then add it under Browse, Add a Server. Add an extension repository from the box button on Browse, Extensions."),
+        ("Read your own files", "Open Browse and tap the plus beside My Files, or share a file to Tsuzuki from the Files app. CBZ, ZIP and PDF files work, and so do folders of pictures. CBR files have to be converted to CBZ first."),
+        ("Save, share or bookmark a page", "Hold a page while reading, or use the bookmark button at the top. Bookmarked pages are collected under More, Bookmarks. You can also use a page as the manga's cover."),
+        ("Get back after jumping", "After moving far with the slider or opening another chapter, tap the \"Back to\" button at the bottom. It goes away once you've read on for a few pages."),
+        ("Make a category that fills itself", "Open Edit Categories in the Library menu and tap New Smart Category. Choose what belongs in it, such as unread or almost finished manga."),
         ("Go back quickly", "Swipe right anywhere on a manga's page to go back. In webtoons and vertical chapters, swipe right anywhere to close the reader. When pages turn sideways, swipe in from the left edge or pull down."),
         ("Change how a manga reads", "Tap the middle of the page, then the text button at the top right. Turn on \"Only for this manga\" to leave the others alone."),
         ("Move a manga to another source", "Open Browse, Migrate, or use the menu on the manga's page. Your read chapters, bookmarks, categories and tracking move with it."),
@@ -269,7 +274,7 @@ struct LibrarySettingsScreen: View {
                 Button("Edit Categories") { editsCategories = true }
                 Picker("Save new manga to", selection: $app.preferences.defaultCategory) {
                     Text("No category").tag(String?.none)
-                    ForEach(categories) { Text($0.name).tag(Optional($0.id)) }
+                    ForEach(categories.filter { $0.rule == nil }) { Text($0.name).tag(Optional($0.id)) }
                 }
                 Toggle("Show how many are in each", isOn: $app.preferences.showCategoryCounts)
             }
@@ -317,9 +322,9 @@ struct UpdateSettingsScreen: View {
                 Toggle("Skip finished series", isOn: $app.preferences.skipsFinished)
                 Toggle("Skip series you haven't started", isOn: $app.preferences.skipsUnstarted)
             } header: { Text("What to check") } footer: { Text("A finished series can still get translated chapters, so skipping those may miss some.") }
-            if !categories.isEmpty {
+            if categories.contains(where: { $0.rule == nil }) {
                 Section {
-                    ForEach(categories) { category in
+                    ForEach(categories.filter { $0.rule == nil }) { category in
                         Toggle(category.name, isOn: Binding(get: { !app.preferences.excludedCategories.contains(category.id) }, set: { on in
                             if on { app.preferences.excludedCategories.remove(category.id) } else { app.preferences.excludedCategories.insert(category.id) }
                         }))
@@ -770,7 +775,7 @@ struct BackupScreen: View {
         ThemedForm {
             Section {
                 Button("Create a Backup", systemImage: "square.and.arrow.up", action: create)
-            } footer: { Text("Saves your library, progress, categories, history, server addresses and settings. Passwords, keys and downloaded chapters aren't included.") }
+            } footer: { Text("Saves your library, progress, bookmarks, categories, history, server addresses and settings. Passwords, keys, downloaded chapters, your own files and covers made from pages aren't included.") }
             Section {
                 Button("Restore from a Backup", systemImage: "square.and.arrow.down") { isImporting = true }
             } footer: { Text("Restoring adds to what's here. Nothing is removed.") }

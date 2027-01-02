@@ -42,6 +42,7 @@ struct MangaStack<Content: View>: View {
                     case .servers: ServersScreen()
                     }
                 }
+                .navigationDestination(for: BookmarksRoute.self) { BookmarksScreen(manga: $0.manga) }
                 .navigationDestination(for: MigrationRoute.self) { MigrationScreen(old: $0.manga) }
         }
         .environment(\.navigate, Navigate(open: { path.append($0) }, back: { if !path.isEmpty { path.removeLast(min($0, path.count)) } }))

@@ -14,9 +14,40 @@ enum DemoMode {
         if ProcessInfo.processInfo.arguments.contains("-continue") { (preferences.showContinueButton, preferences.showCategoryCounts) = (true, true) }
         let images = ImagePipeline(folder: .temporaryDirectory.appending(path: "DemoImages-\(UUID().uuidString)"))
         let app = AppModel(store: try! .inMemory(), preferences: preferences, images: images, savesPreferences: false, 
-                           extraSources: [DemoSource(), DemoSource(id: SourceID(rawValue: "demo2"), name: "Second Shelf")], transport: DemoServer())
-        if !ProcessInfo.processInfo.arguments.contains("-empty") { Task { await seed(app) } }
+                           extraSources: [DemoSource(), DemoSource(id: SourceID(rawValue: "demo2"), name: "Second Shelf")], transport: DemoServer(),
+                           filesFolder: .temporaryDirectory.appending(path: "DemoManga-\(UUID().uuidString)"))
+        if !ProcessInfo.processInfo.arguments.contains("-empty") {
+            Task {
+                await seed(app)
+                if ProcessInfo.processInfo.arguments.contains("-files") { app.offerImport((try? await files()) ?? []) }
+            }
+        }
         return app
+    }
+
+    /// Real comics: two zipped by the system and one PDF, like someone would pick in the Files app.
+    private static func files() async throws -> [URL] {
+        let folder = URL.temporaryDirectory.appending(path: "DemoFiles-\(UUID().uuidString)")
+        var result: [URL] = []
+        for chapter in 1...2 {
+            let pages = folder.appending(path: "pages \(chapter)"), target = folder.appending(path: "River Lanterns ch \(chapter).cbz")
+            try FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
+            for page in 0..<(chapter == 1 ? 12 : 3) { try DemoSource.page(chapter: "x", index: page, isStrip: false).write(to: pages.appending(path: "\(page + 1).jpg")) }
+            try Data("<ComicInfo><Writer>Ines Vale</Writer><Genre>Fantasy, Drama</Genre><Summary>Lanterns drift upstream.</Summary><Manga>No</Manga></ComicInfo>".utf8)
+                .write(to: pages.appending(path: "ComicInfo.xml"))
+            var failure: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: pages, options: .forUploading, error: &failure) { try? FileManager.default.copyItem(at: $0, to: target) }
+            if let failure { throw failure }
+            result.append(target)
+        }
+        let pdf = folder.appending(path: "River Lanterns ch 3.pdf")
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 450, height: 640)).pdfData { context in
+            for page in 0..<4 {
+                context.beginPage()
+                UIImage(data: DemoSource.page(chapter: "x", index: page, isStrip: false))?.draw(in: context.pdfContextBounds)
+            }
+        }.write(to: pdf)
+        return result + [pdf]
     }
 
     @MainActor private static func seed(_ app: AppModel) async {
@@ -131,7 +162,7 @@ struct DemoSource: MangaSource {
         }
     }
 
-    private static func page(chapter: String, index: Int, isStrip: Bool) -> Data {
+    fileprivate static func page(chapter: String, index: Int, isStrip: Bool) -> Data {
         let size = isStrip ? CGSize(width: 800, height: 1500) : index == 5 ? CGSize(width: 1800, height: 1280) : CGSize(width: 900, height: 1280)
         return draw(size) { context in
             UIColor.white.setFill()

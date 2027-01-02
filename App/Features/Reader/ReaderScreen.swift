@@ -68,11 +68,14 @@ private struct ReaderContent: View {
     @State private var showsSettings = false
     @State private var showsChapters = false
     @State private var sliderPage: Double?
+    /// True for a while after a jump, so the way back is there even without the controls.
+    @State private var hasJustJumped = false
 
     private var app: AppModel { model.app }
     private var controlsVisible: Bool { showsControls || voiceOver || model.problem != nil }
 
     var body: some View {
+        @Bindable var model = model
         GeometryReader { geometry in
             let size = geometry.size
             ZStack {
@@ -84,6 +87,7 @@ private struct ReaderContent: View {
                         .environment(\.colorScheme, app.preferences.readerBackground == .white ? .light : .dark)
                 } else if model.segments.isEmpty { ProgressView().controlSize(.large).tint(.gray) }
                 if !controlsVisible, app.preferences.showsPageNumber, model.pageCount > 0 { pageNumber }
+                if !controlsVisible, model.isBookmarked(model.currentPage, in: model.currentChapterID) { ribbon }
             }
             .onChange(of: size, initial: true) {
                 model.maxWidth = Int(min(2600, max(size.width, size.height * 0.75) * scale * 1.3))
@@ -92,7 +96,21 @@ private struct ReaderContent: View {
             .onChange(of: model.settings.twoPagesInLandscape) { _, on in model.usesSpreads = on && size.width > size.height * 1.1 }
         }
         .overlay(alignment: .top) { if controlsVisible { topBar.transition(.move(edge: .top).combined(with: .opacity)) } }
-        .overlay(alignment: .bottom) { if controlsVisible, model.problem == nil { bottomBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 10) {
+                if let point = model.returnPoint, controlsVisible || hasJustJumped { backButton(point).transition(.opacity) }
+                if controlsVisible, model.problem == nil { bottomBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
+            }
+            .padding(.bottom, controlsVisible ? 0 : 34)
+            .animation(.snappy(duration: 0.25), value: model.returnPoint)
+        }
+        .task(id: model.returnPoint) {
+            guard model.returnPoint != nil else { return }
+            hasJustJumped = true
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { withAnimation { hasJustJumped = false } }
+        }
+        .sheet(item: $model.chosenPage) { PageSheet(model: model, chosen: $0) }
         .statusBarHidden(!controlsVisible)
         .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
         .tint(app.preferences.accent.color)
@@ -163,12 +181,38 @@ private struct ReaderContent: View {
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
                 .accessibilityHint("Shows all chapters")
-                let isBookmarked = model.chapter(model.currentChapterID)?.isBookmarked == true
-                circle(isBookmarked ? "Remove Bookmark" : "Bookmark Chapter", isBookmarked ? "bookmark.fill" : "bookmark") { model.toggleBookmark() }
+                bookmarkMenu
                 circle("Reader Settings", "textformat.size") { showsSettings = true }
             }
         }
         .padding(.horizontal, 14).padding(.top, 6).frame(maxWidth: 760)
+    }
+
+    private var bookmarkMenu: some View {
+        let (chapterID, page) = (model.currentChapterID, model.currentPage)
+        let hasPage = model.isBookmarked(page, in: chapterID), hasChapter = model.chapter(chapterID)?.isBookmarked == true
+        return Menu {
+            Button(hasPage ? "Remove Page Bookmark" : "Bookmark This Page", systemImage: hasPage ? "bookmark.slash" : "bookmark") { model.toggleBookmark(page, in: chapterID) }
+            Button(hasChapter ? "Remove Chapter Bookmark" : "Bookmark Chapter", systemImage: hasChapter ? "book.closed.fill" : "book.closed") { model.toggleBookmark() }
+            Divider()
+            Button("Save or Share Page", systemImage: "square.and.arrow.up") { model.chosenPage = .init(chapterID: chapterID, page: page) }
+        } label: {
+            Image(systemName: hasPage || hasChapter ? "bookmark.fill" : "bookmark").font(.body.weight(.semibold)).frame(width: 46, height: 46).contentShape(.circle)
+        }
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
+        .disabled(model.pageCount == 0).accessibilityLabel("Bookmark or Share")
+    }
+
+    private var ribbon: some View {
+        Image(systemName: "bookmark.fill").font(.title3).foregroundStyle(.tint).shadow(radius: 2).padding(.trailing, 18).padding(.top, 2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func backButton(_ point: ReaderModel.ReturnPoint) -> some View {
+        let chapter = point.chapterID == model.currentChapterID ? nil : model.chapter(point.chapterID)?.name
+        return Button("Back to \(chapter.map { "\($0), " } ?? "")Page \(point.page + 1)", systemImage: "arrow.uturn.backward") { Task { await model.jumpBack() } }
+            .font(.subheadline.weight(.semibold)).lineLimit(1).padding(.horizontal, 18).frame(height: 44).contentShape(.capsule)
+            .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private func circle(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -198,7 +242,7 @@ private struct ReaderContent: View {
                             Text("Page")
                         } onEditingChanged: { editing in
                             if !editing, let value = sliderPage {
-                                model.jump(to: Int(value))
+                                model.slide(to: Int(value))
                                 sliderPage = nil
                             }
                         }
@@ -221,7 +265,7 @@ private struct ReaderContent: View {
     private func chapterButton(forward: Bool) -> some View {
         let chapter = model.neighbor(of: model.currentChapterID, forward: forward)
         return circle(forward ? "Next Chapter" : "Previous Chapter", forward ? "forward.end.fill" : "backward.end.fill") {
-            if let chapter { Task { await model.open(chapter) } }
+            if let chapter { Task { await model.skip(to: chapter) } }
         }
         .disabled(chapter == nil).opacity(chapter == nil ? 0.4 : 1)
     }
@@ -232,7 +276,7 @@ private struct ReaderContent: View {
                 List(model.chapters.filter { $0.externalURL == nil }) { chapter in
                     Button {
                         showsChapters = false
-                        if chapter.id != model.currentChapterID { Task { await model.open(chapter) } }
+                        if chapter.id != model.currentChapterID { Task { await model.skip(to: chapter) } }
                     } label: {
                         HStack {
                             VStack(alignment: .leading) {

@@ -134,6 +134,10 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
         single.require(toFail: double)
         single.delegate = self
         for gesture in [double, single, UIPinchGestureRecognizer(target: self, action: #selector(pinched))] { view.addGestureRecognizer(gesture) }
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+        hold.minimumPressDuration = 0.45
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
         closing = CloseGesture(on: view, style: .sideways) { [weak self] in
             guard let self else { return false }
             return model.app.preferences.swipeToClose && layout.scale <= 1.01
@@ -386,6 +390,13 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
         let point = gesture.location(in: view)
         guard let spot = spot(at: point) else { return }
         zoom(to: layout.scale > 1.01 ? 1 : 2.2, keeping: spot, at: point)
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let spot = spot(at: gesture.location(in: view)), case .pages(let id, let pages) = spot.item else { return }
+        model.app.haptic(.medium)
+        model.isAutoScrolling = false
+        model.chosenPage = .init(chapterID: id, page: pages[0], y: min(1, max(0, spot.y)))
     }
 
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {

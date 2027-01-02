@@ -2,6 +2,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import CryptoKit
 import ImageIO
+import LibraryKit
 import SourceKit
 import UIKit
 
@@ -62,6 +63,12 @@ actor ImagePipeline {
     /// The original file, from disk when possible.
     func data(_ ref: ImageRef, from source: (any MangaSource)?) async throws -> Data {
         if ref.url.isFileURL { return try Data(contentsOf: ref.url) }
+        if ref.url.scheme == Manga.customCoverScheme { return try Data(contentsOf: SavedPictures.cover(ref)) }
+        // Already on this device, so a second copy would only take up space.
+        if ref.url.scheme == LocalSource.scheme {
+            guard let source else { throw SourceError.notFound }
+            return try await source.imageData(ref)
+        }
         let file = file(ref)
         if let data = try? Data(contentsOf: file) {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)

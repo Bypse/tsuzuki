@@ -73,6 +73,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         single.delegate = self
         view.addGestureRecognizer(double)
         view.addGestureRecognizer(single)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+        hold.minimumPressDuration = 0.45
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
         closing = CloseGesture(on: view, style: pager.navigationOrientation == .vertical ? .sideways : .edgeOrDown) { [weak self] in
             guard let self else { return false }
             return model.app.preferences.swipeToClose && visible?.isZoomed != true && !isMoving
@@ -208,6 +212,12 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         onTap(action)
     }
 
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isMoving, let visible, case .pages(let id, _) = visible.item, let spot = visible.page(at: gesture) else { return }
+        model.app.haptic(.medium)
+        model.chosenPage = .init(chapterID: id, page: spot.page, y: spot.y)
+    }
+
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
         guard !isMoving else { return }
         visible?.toggleZoom(at: gesture)
@@ -317,6 +327,15 @@ final class PageItemController: UIViewController, UIScrollViewDelegate {
             page.frame = CGRect(x: x, y: (content.bounds.height - height) / 2, width: height * ratio, height: height)
             x += height * ratio
         }
+    }
+
+    /// The page under a finger, and how far down it the finger is.
+    func page(at gesture: UIGestureRecognizer) -> (page: Int, y: Double)? {
+        guard case .pages(_, let indices) = item, pages.count == indices.count else { return nil }
+        let x = gesture.location(in: content).x
+        guard let found = pages.indices.min(by: { abs(pages[$0].frame.midX - x) < abs(pages[$1].frame.midX - x) }) else { return nil }
+        let height = max(1, pages[found].bounds.height)
+        return (indices[found], min(1, max(0, gesture.location(in: pages[found]).y / height)))
     }
 
     // MARK: Zoom

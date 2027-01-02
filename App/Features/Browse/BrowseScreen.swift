@@ -140,7 +140,7 @@ private struct SourceList: View {
 
     private func row(_ source: any MangaSource) -> some View {
         let isPinned = app.preferences.pinnedSources.contains(source.id.rawValue)
-        let facts: [String?] = [languageName(source.language), source.isAdult ? "18+" : nil]
+        let facts: [String?] = source.kind == .files ? ["CBZ, ZIP and PDF"] : [languageName(source.language), source.isAdult ? "18+" : nil]
         return HStack(spacing: 0) {
             NavigationLink(value: SourceRoute(id: source.id)) {
                 HStack(spacing: 14) {
@@ -177,6 +177,7 @@ private struct SourceList: View {
             if let server = app.servers.first(where: { source.id.rawValue.hasSuffix(":\($0.id)") }) {
                 RowButton(title: "\(source.name) Settings", symbol: "gearshape.fill") { editing = server }
             }
+        case .files: AddFilesButton().labelStyle(.iconOnly).font(.title3).foregroundStyle(.secondary).buttonStyle(.plain).frame(width: 44, height: 44).contentShape(.rect)
         case .suwayomi:
             if source.hasOptions { NavigationLink(value: OptionsRoute(source: source.id)) { icon("\(source.name) Settings", "gearshape.fill") }.buttonStyle(.plain) }
         }
@@ -352,7 +353,7 @@ struct SourceScreen: View {
     @State private var reload = 0
     @State private var saved: Set<String> = []
 
-    private struct Request: Equatable { let mode: Mode; let query: String; let filters: [SourceFilter]; let reload: Int }
+    private struct Request: Equatable { let mode: Mode; let query: String; let filters: [SourceFilter]; let reload: Int; let files: Int }
 
     var body: some View {
         if let source = app.source(sourceID) { content(source) } else {
@@ -365,7 +366,7 @@ struct SourceScreen: View {
         ScrollView {
             if source.supportsLatest || mode == .search {
                 Picker("Listing", selection: $mode) {
-                    Text("Popular").tag(Mode.popular)
+                    Text(source.kind == .files ? "All" : "Popular").tag(Mode.popular)
                     if source.supportsLatest { Text("Latest").tag(Mode.latest) }
                     if mode == .search { Text("Results").tag(Mode.search) }
                 }
@@ -387,7 +388,13 @@ struct SourceScreen: View {
                     if items.isEmpty { reload += 1 } else { Task { await loadMore(source) } }
                 }
             } else if items.isEmpty, !isLoading, !hasMore {
-                if searched.isEmpty { ContentUnavailableView("Nothing found", systemImage: "magnifyingglass") } else {
+                if searched.isEmpty, source.kind == .files {
+                    ContentUnavailableView {
+                        Label("No files yet", systemImage: "folder")
+                    } description: {
+                        Text("Add CBZ, ZIP or PDF files, or folders of pictures. You can also put folders in On My \(UIDevice.current.localizedModel), Tsuzuki, Manga in the Files app.")
+                    } actions: { AddFilesButton().buttonStyle(.glassProminent).controlSize(.large) }
+                } else if searched.isEmpty { ContentUnavailableView("Nothing found", systemImage: "magnifyingglass") } else {
                     ContentUnavailableView.search(text: searched)
                 }
             }
@@ -398,7 +405,9 @@ struct SourceScreen: View {
         .onSubmit(of: .search) { search(query) }
         .onChange(of: query) { if query.isEmpty, !searched.isEmpty { search("") } }
         .toolbar {
-            Button("Filters", systemImage: filters == (defaults ?? []) ? "slider.horizontal.3" : "slider.horizontal.2.square") { showsFilters = true }
+            if source.kind == .files { AddFilesButton() } else {
+                Button("Filters", systemImage: filters == (defaults ?? []) ? "slider.horizontal.3" : "slider.horizontal.2.square") { showsFilters = true }
+            }
         }
         .sheet(isPresented: $showsFilters) {
             FilterSheet(source: source, filters: filters, defaults: $defaults) { new in
@@ -408,7 +417,7 @@ struct SourceScreen: View {
         }
         .onAppear { app.preferences.lastSource = sourceID.rawValue }
         .refreshable { reload += 1 }
-        .task(id: Request(mode: mode, query: searched, filters: filters, reload: reload)) { await loadFirst(source) }
+        .task(id: Request(mode: mode, query: searched, filters: filters, reload: reload, files: app.fileChanges)) { await loadFirst(source) }
         .observing($saved) { try LibraryStore.savedIDs($0) }
         .themedBackground()
     }
@@ -421,7 +430,7 @@ struct SourceScreen: View {
     @State private var loaded: Request?
 
     private func loadFirst(_ source: any MangaSource) async {
-        let request = Request(mode: mode, query: searched, filters: filters, reload: reload)
+        let request = Request(mode: mode, query: searched, filters: filters, reload: reload, files: app.fileChanges)
         guard loaded != request else { return } // Coming back from a manga keeps the list.
         (items, page, hasMore, problem) = ([], 0, true, nil)
         isLoading = false

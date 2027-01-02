@@ -7,6 +7,8 @@ struct ReaderRequest: Identifiable, Hashable {
     var id: String { chapterID }
     let manga: Manga
     let chapterID: String
+    /// Opens this page instead of the saved place.
+    var page: Int?
 }
 
 /// One stop in the reader: some pages of a chapter, or the card between two chapters.
@@ -33,6 +35,18 @@ final class ReaderModel {
     /// Where the views should move. Changes when someone uses the slider or the chapter buttons.
     private(set) var target: Target?
 
+    /// Where someone was before jumping far away.
+    private(set) var returnPoint: ReturnPoint?
+    struct ReturnPoint: Equatable { let chapterID: String; let page: Int; let wasFinished: Bool }
+    /// Page turns since the jump. After a few, the new place is clearly the right one.
+    @ObservationIgnored private var turnsSinceJump = 0
+    @ObservationIgnored private var finishedHere: Set<String> = []
+
+    private(set) var pageBookmarks: [PageBookmark] = []
+    /// A page being held, or chosen from the menu, to do something with it.
+    var chosenPage: ChosenPage?
+    struct ChosenPage: Identifiable { let id = UUID(); let chapterID: String; let page: Int; var y = 0.5 }
+
     struct Target: Equatable { let id = UUID(); let chapterID: String; let page: Int }
 
     /// Wide pages found so far, by chapter.
@@ -47,6 +61,7 @@ final class ReaderModel {
     @ObservationIgnored private var loading: Set<String> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var session = Session()
+    private let startPage: Int?
 
     private struct Session {
         var chapterID: String?
@@ -61,6 +76,7 @@ final class ReaderModel {
         self.app = app
         manga = request.manga
         currentChapterID = request.chapterID
+        startPage = request.page
         let own = request.manga.readerSettings.flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) }
         hasOwnSettings = own != nil
         settings = own ?? app.readerDefaults(for: request.manga)
@@ -91,8 +107,9 @@ final class ReaderModel {
             let id = manga.id
             chapters = try await app.store.read { try LibraryStore.chapters($0, of: id).map(\.chapter) }
             if let latest = try await app.store.manga(id) { manga = latest }
+            pageBookmarks = try await app.store.read { try LibraryStore.bookmarkedPages($0, of: id) }.map(\.bookmark)
             guard let first = chapter(currentChapterID) else { throw SourceError.notFound }
-            await open(first, page: first.isRead ? 0 : first.lastPage)
+            await open(first, page: startPage ?? (first.isRead ? 0 : first.lastPage))
         } catch { problem = error }
     }
 
@@ -163,6 +180,75 @@ final class ReaderModel {
         target = Target(chapterID: currentChapterID, page: currentPage)
     }
 
+    // MARK: Jumping back
+
+    private func rememberPlace() {
+        // Several jumps in a row still lead back to where reading stopped.
+        guard returnPoint == nil, segment(currentChapterID) != nil else { return }
+        turnsSinceJump = 0
+        returnPoint = ReturnPoint(chapterID: currentChapterID, page: currentPage,
+                                  wasFinished: finishedHere.contains(currentChapterID) || chapter(currentChapterID)?.isRead == true)
+    }
+
+    /// Moves with the slider.
+    func slide(to page: Int) {
+        if abs(page - currentPage) >= 3 { rememberPlace() }
+        jump(to: page)
+        clearReturnPointIfThere()
+    }
+
+    /// Opens another chapter from the buttons or the list.
+    func skip(to chapter: Chapter) async {
+        rememberPlace()
+        await open(chapter)
+    }
+
+    func jumpBack() async {
+        guard let point = returnPoint else { return }
+        returnPoint = nil
+        // Passing the last page by accident must not leave the chapter marked as read.
+        if !point.wasFinished, finishedHere.remove(point.chapterID) != nil, !app.preferences.incognito, let chapter = chapter(point.chapterID) {
+            if session.chapterID == point.chapterID { session.finished = false }
+            await saveTask?.value
+            let releases = chapters.filter { $0.id == chapter.id || ($0.number != nil && $0.number == chapter.number && !$0.isRead) }
+            await app.setRead(false, releases, in: manga)
+        }
+        if point.chapterID == currentChapterID { jump(to: point.page) } else if let chapter = chapter(point.chapterID) { await open(chapter, page: point.page) }
+    }
+
+    private func clearReturnPointIfThere() {
+        if let point = returnPoint, point.chapterID == currentChapterID, point.page == currentPage { returnPoint = nil }
+    }
+
+    // MARK: Pages
+
+    func isBookmarked(_ page: Int, in chapterID: String) -> Bool { pageBookmarks.contains { $0.chapterID == chapterID && $0.page == page } }
+
+    func toggleBookmark(_ page: Int, in chapterID: String) {
+        app.haptic()
+        let (store, mangaID) = (app.store, manga.id)
+        if let mark = pageBookmarks.first(where: { $0.chapterID == chapterID && $0.page == page }) {
+            pageBookmarks.removeAll { $0.id == mark.id }
+            Task { try? await store.removePageBookmarks([mark.id]) }
+            return
+        }
+        guard let ref = pageImage(page, in: chapterID) else { return }
+        let mark = PageBookmark(mangaID: mangaID, chapterID: chapterID, page: page)
+        pageBookmarks.append(mark)
+        let (images, source) = (app.images, app.source(manga.source))
+        Task {
+            try? await store.add([mark])
+            // A small copy, so the list of bookmarks also works offline.
+            guard let data = try? await images.data(ref, from: source) else { return }
+            await Task.detached(priority: .utility) { if let preview = try? PageExport.preview(data) { try? SavedPictures.write(preview, to: SavedPictures.preview(mark.id)) } }.value
+        }
+    }
+
+    func pageImage(_ page: Int, in chapterID: String) -> ImageRef? {
+        guard let pages = segment(chapterID)?.pages, pages.indices.contains(page) else { return nil }
+        return pages[page]
+    }
+
     func noteWide(_ page: Int, in chapterID: String) { widePages[chapterID, default: []].insert(page) }
 
     func groups(for id: String) -> [[Int]] {
@@ -216,14 +302,18 @@ final class ReaderModel {
             session = Session(chapterID: chapterID)
             downloadAhead(of: chapterID)
         }
+        if returnPoint != nil, (chapterID, first) != (currentChapterID, currentPage) { turnsSinceJump += 1 }
         currentChapterID = chapterID
         currentPage = first
+        clearReturnPointIfThere()
+        if turnsSinceJump >= 6 { returnPoint = nil }
         // A long pause isn't reading time.
         session.seconds += min(Date().timeIntervalSince(session.lastEvent), 180)
         session.lastEvent = Date()
         session.pages.formUnion(pages)
         let isFinished = last >= segment.pages.count - 1 && (direction != .webtoon || reachedEnd)
         session.finished = session.finished || isFinished
+        if isFinished { finishedHere.insert(chapterID) }
         if last >= segment.pages.count - 4 { extend(from: chapterID, forward: true) }
         preload(after: last, in: segment)
         saveTask?.cancel()

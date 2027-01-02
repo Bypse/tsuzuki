@@ -192,7 +192,7 @@ struct DownloadButton: View {
     let items: [FeedItem]
 
     var body: some View {
-        let waiting = items.filter { ($0.download == nil || $0.download?.state == .failed) && $0.chapter.externalURL == nil }
+        let waiting = items.filter { ($0.download == nil || $0.download?.state == .failed) && $0.chapter.externalURL == nil && !$0.chapter.isOwnFile }
         if waiting.isEmpty {
             DownloadMark(download: (items.first { $0.download?.state != .done } ?? items[0]).download).frame(width: 44, height: 44)
         } else {

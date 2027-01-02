@@ -63,3 +63,10 @@ extension XCUIApplication {
         return buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.waitForExistence(timeout: 5)
     }
 }
+
+extension XCUIApplication {
+    func swipeUpAndFindText(_ text: String) -> Bool {
+        swipeUp()
+        return staticTexts[text].waitForExistence(timeout: 5)
+    }
+}

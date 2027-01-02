@@ -33,6 +33,11 @@ final class AppModel {
     /// Stands in for the network in tests.
     @ObservationIgnored private let transport: (any HTTPTransport)?
 
+    /// Where comics added by hand are kept.
+    @ObservationIgnored let filesFolder: URL
+    /// Goes up whenever those files change, so lists of them load again.
+    private(set) var fileChanges = 0
+
     /// A short message shown over the current screen.
     var notice: Notice?
 
@@ -47,13 +52,15 @@ final class AppModel {
     }
 
     init(store: LibraryStore, preferences: Preferences = .load(), images: ImagePipeline = ImagePipeline(),
-         savesPreferences: Bool = true, extraSources: [any MangaSource] = [], transport: (any HTTPTransport)? = nil) {
+         savesPreferences: Bool = true, extraSources: [any MangaSource] = [], transport: (any HTTPTransport)? = nil,
+         filesFolder: URL = LocalSource.defaultFolder) {
         self.store = store
         self.preferences = preferences
         self.images = images
         self.savesPreferences = savesPreferences
         self.extraSources = extraSources
         self.transport = transport
+        self.filesFolder = filesFolder
         rebuildSources()
     }
 
@@ -78,6 +85,9 @@ final class AppModel {
 
     func start() async {
         await images.trim()
+        // Made right away, so it's easy to find in the Files app.
+        try? FileManager.default.createDirectory(at: filesFolder, withIntermediateDirectories: true)
+        await cleanPictures()
         try? await store.requeueInterruptedDownloads()
         downloads.resume()
         Task { await opened() }
@@ -121,12 +131,12 @@ final class AppModel {
     static func login(for serverID: String) -> ServerLogin { Keychain.get(ServerLogin.self, for: "server.\(serverID)") ?? .none }
 
     private func rebuildSources() {
-        var result: [any MangaSource] = extraSources + [MangaDexSource(options: preferences.mangaDex)]
+        var result: [any MangaSource] = extraSources + [MangaDexSource(options: preferences.mangaDex), LocalSource(root: filesFolder)]
         suwayomi = [:]
         for server in servers {
             let login = Self.login(for: server.id)
             switch server.kind {
-            case .mangaDex: break
+            case .mangaDex, .files: break
             case .komga:
                 result.append(KomgaSource(id: SourceID(rawValue: "komga:\(server.id)"), name: server.name, base: server.url, login: login))
             case .kavita:
@@ -149,7 +159,7 @@ final class AppModel {
         var server = Server(id: old?.id ?? UUID().uuidString, kind: kind, name: name, url: url, position: old?.position ?? servers.count)
         let id = SourceID(rawValue: "check")
         switch kind {
-        case .mangaDex: return
+        case .mangaDex, .files: return
         case .komga: try await KomgaSource(id: id, name: name, base: url, login: login).check()
         case .kavita:
             guard case .apiKey(let key) = login else { throw SourceError.notSignedIn }
@@ -207,6 +217,75 @@ final class AppModel {
             let removal = try await store.removeFromHistory(manga.id)
             show("Removed from history.", symbol: "trash.fill") { [store] in try await store.undo(removal) }
         } catch { show(error) }
+    }
+
+    // MARK: Files and pictures
+
+    /// Asks where new files belong. Files already in the Manga folder only need to be added to the library.
+    func offerImport(_ urls: [URL], to series: String? = nil) {
+        let files = urls.filter(\.isFileURL), inside = filesFolder.standardizedFileURL.path + "/"
+        guard !files.isEmpty else { return }
+        let known = Set(files.compactMap { url -> String? in
+            let path = url.standardizedFileURL.path
+            return path.hasPrefix(inside) ? path.dropFirst(inside.count).split(separator: "/").first.map(String.init) : nil
+        })
+        guard !known.isEmpty else {
+            Task { await ImportSheet.present(files, series: series, app: self) }
+            return
+        }
+        Task {
+            do {
+                for id in known { try await addSeries(id) }
+                show(known.count == 1 ? "\(LocalSource.title(known.first ?? "")) is in your library." : "\(known.count) series are in your library.")
+            } catch { show(error) }
+        }
+    }
+
+    private func addSeries(_ id: String) async throws {
+        let manga = try await store.remember(LocalSource(root: filesFolder).summary(id), from: .files)
+        try await refresh(manga)
+        if !manga.inLibrary { await addToLibrary([manga.id]) }
+        fileChanges += 1
+    }
+
+    /// Copies comics into the app and adds the series to the library.
+    func addFiles(_ urls: [URL], to series: String) async throws -> FileImport.Result {
+        let result = await FileImport.add(urls, to: series, root: filesFolder)
+        guard result.added + result.known > 0 else {
+            throw SourceError.service(result.problems.isEmpty ? "Nothing was added." : result.problems.prefix(5).joined(separator: "\n"))
+        }
+        try await addSeries(result.mangaID)
+        return result
+    }
+
+    /// Deletes a series that was added from files. This can't be undone.
+    func deleteFiles(of manga: Manga) async throws {
+        guard manga.source == .files else { return }
+        let url = try LocalSource(root: filesFolder).file(manga.remoteID)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        try await store.delete(manga: manga.id)
+        fileChanges += 1
+    }
+
+    func setCover(_ data: Data, around y: Double, for manga: Manga) async throws {
+        let name = "\(UUID().uuidString).jpg"
+        try await Task.detached { try SavedPictures.write(PageExport.cover(data, around: y), to: SavedPictures.covers.appending(path: name)) }.value
+        guard let url = URL(string: "\(Manga.customCoverScheme)://custom/\(name)") else { return }
+        try await store.setCover(ImageRef(url: url), for: manga.id)
+    }
+
+    func removePageBookmarks(_ marks: [PageBookmark]) async {
+        do {
+            try await store.removePageBookmarks(marks.map(\.id))
+            show(marks.count == 1 ? "Removed the bookmark." : "Removed \(marks.count) bookmarks.", symbol: "bookmark.slash.fill") { [store] in try await store.add(marks) }
+        } catch { show(error) }
+    }
+
+    private func cleanPictures() async {
+        guard !DemoFlag.isOn, let used = try? await store.read({ db in
+            (try LibraryStore.bookmarkedPages(db).map { "\($0.id).jpg" }, try LibraryStore.customCovers(db), try LibraryStore.isEmpty(db))
+        }), !used.2 else { return } // A library that had to be started over must not take the pictures with it.
+        await Task.detached(priority: .utility) { SavedPictures.clean(previews: Set(used.0), covers: Set(used.1)) }.value
     }
 
     func readerDefaults(for manga: Manga) -> ReaderSettings {

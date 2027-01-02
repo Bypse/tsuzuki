@@ -40,6 +40,7 @@ struct MangaScreen: View {
     @State private var position = ScrollPosition()
     @State private var hasOpened = false
     @State private var confirmsRemoval = false
+    @State private var confirmsDeletion = false
 
     private enum Sheet: String, Identifiable { case categories, tracking; var id: String { rawValue } }
 
@@ -75,6 +76,9 @@ struct MangaScreen: View {
         .confirmationDialog("Remove from library?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await app.removeFromLibrary([route.id]) } }
         } message: { Text("Reading progress and downloads are kept.") }
+        .confirmationDialog("Delete these files?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button("Delete Files", role: .destructive, action: deleteFiles)
+        } message: { Text("This deletes Tsuzuki's copy of \(route.title), with your progress and bookmarks. It can't be undone.") }
         .navigationTitle(selection.map { "\($0.count) Selected" } ?? (titleIsHidden ? route.title : ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
@@ -140,7 +144,9 @@ struct MangaScreen: View {
             HStack(spacing: 10) {
                 action(manga.inLibrary ? "Saved" : "Add", manga.inLibrary ? "bookmark.fill" : "bookmark") { toggleLibrary(manga) }
                     .accessibilityLabel(manga.inLibrary ? "Remove from library" : "Add to library")
-                action("Download", "arrow.down.circle") { downloadUnread() }.accessibilityLabel("Download unread chapters")
+                if route.source != .files {
+                    action("Download", "arrow.down.circle") { downloadUnread() }.accessibilityLabel("Download unread chapters")
+                }
                 action(manga.trackerID == nil ? "Track" : "Tracking", manga.trackerID == nil ? "chart.line.uptrend.xyaxis" : "checkmark.seal.fill") {
                     sheet = .tracking
                 }
@@ -261,7 +267,7 @@ struct MangaScreen: View {
                 Button(chapter.isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: chapter.isBookmarked ? "bookmark.slash" : "bookmark") {
                     Task { try? await app.store.setBookmarked(!chapter.isBookmarked, chapters: [chapter.id]) }
                 }
-                if item.download == nil {
+                if chapter.isOwnFile { EmptyView() } else if item.download == nil {
                     Button("Download", systemImage: "arrow.down.circle") { Task { await app.downloads.add([chapter]) } }
                 } else {
                     Button("Delete Download", systemImage: "trash", role: .destructive) { Task { await app.downloads.remove([chapter]) } }
@@ -285,7 +291,7 @@ struct MangaScreen: View {
         case .download:
             if item.download != nil {
                 Button("Delete Download", systemImage: "trash") { Task { await app.downloads.remove([chapter]) } }.tint(.red)
-            } else if chapter.externalURL == nil {
+            } else if chapter.externalURL == nil, !chapter.isOwnFile {
                 Button("Download", systemImage: "arrow.down") { Task { await app.downloads.add([chapter]) } }.tint(.indigo)
             }
         }
@@ -301,15 +307,17 @@ struct MangaScreen: View {
                 Button("Mark as Read", systemImage: "checkmark.circle") { setRead(true, chosen.map(\.chapter)); self.selection = nil }
                 Spacer()
                 Button("Mark as Unread", systemImage: "circle") { setRead(false, chosen.map(\.chapter)); self.selection = nil }
-                Spacer()
-                Button("Download", systemImage: "arrow.down.circle") {
-                    Task { await app.downloads.add(chosen.reversed().map(\.chapter)) }
-                    self.selection = nil
-                }
-                Spacer()
-                Button("Delete Downloads", systemImage: "trash", role: .destructive) {
-                    Task { await app.downloads.remove(chosen.filter { $0.download != nil }.map(\.chapter)) }
-                    self.selection = nil
+                if route.source != .files {
+                    Spacer()
+                    Button("Download", systemImage: "arrow.down.circle") {
+                        Task { await app.downloads.add(chosen.reversed().map(\.chapter)) }
+                        self.selection = nil
+                    }
+                    Spacer()
+                    Button("Delete Downloads", systemImage: "trash", role: .destructive) {
+                        Task { await app.downloads.remove(chosen.filter { $0.download != nil }.map(\.chapter)) }
+                        self.selection = nil
+                    }
                 }
             }
             .labelStyle(.iconOnly).font(.title3).disabled(selection.isEmpty)
@@ -351,9 +359,16 @@ struct MangaScreen: View {
                 Menu("More", systemImage: "ellipsis") {
                     Button("Select Chapters", systemImage: "checkmark.circle") { self.selection = [] }.disabled(chapters.isEmpty)
                     Button("Categories", systemImage: "folder") { sheet = .categories }.disabled(manga?.inLibrary != true)
+                    Button("Bookmarked Pages", systemImage: "bookmark.square") { if let manga { navigate.open(BookmarksRoute(manga: manga)) } }.disabled(manga == nil)
+                    if manga?.hasCustomCover == true {
+                        Button("Use Original Cover", systemImage: "arrow.uturn.backward") { Task { do { try await app.store.setCover(nil, for: route.id) } catch { app.show(error) } } }
+                    }
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
                     if let manga, manga.inLibrary {
                         Button("Move to Another Source", systemImage: "arrow.left.arrow.right") { navigate.open(MigrationRoute(manga: manga)) }
+                    }
+                    if route.source == .files {
+                        Button("Delete Files", systemImage: "trash", role: .destructive) { confirmsDeletion = true }.disabled(manga == nil)
                     }
                     if let url = manga?.webURL {
                         ShareLink(item: url)
@@ -379,6 +394,17 @@ struct MangaScreen: View {
             // Reopening shortly afterwards doesn't need another round trip.
             if (known.refreshedAt ?? .distantPast).timeIntervalSinceNow < -600 { await refresh() }
         } catch { app.show(error) }
+    }
+
+    private func deleteFiles() {
+        guard let manga else { return }
+        Task {
+            do {
+                try await app.deleteFiles(of: manga)
+                navigate.back(1)
+                app.show("Deleted \(manga.title).", symbol: "trash.fill")
+            } catch { app.show(error) }
+        }
     }
 
     private func refresh() async {

@@ -329,6 +329,7 @@ extension SourceKind {
         case .suwayomi: Color(red: 0.35, green: 0.4, blue: 0.85)
         case .komga: Color(red: 0.1, green: 0.42, blue: 0.8)
         case .kavita: Color(red: 0.18, green: 0.5, blue: 0.36)
+        case .files: Color(red: 0.55, green: 0.38, blue: 0.24)
         }
     }
 
@@ -338,6 +339,7 @@ extension SourceKind {
         case .suwayomi: "Suwayomi"
         case .komga: "Komga"
         case .kavita: "Kavita"
+        case .files: "Files"
         }
     }
 
@@ -347,6 +349,7 @@ extension SourceKind {
         case .suwayomi: "puzzlepiece.extension.fill"
         case .komga: "externaldrive.fill.badge.wifi"
         case .kavita: "building.columns.fill"
+        case .files: "folder.fill"
         }
     }
 }

@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         device: [iPhone, iPad]
-        part: [Reading, Screens]
+        part: [Reading, Screens, Features]
     steps:
       - uses: actions/checkout@v5
       - name: Choose Xcode and simulator
@@ -44,7 +44,7 @@ jobs:
             # A busy Mac needs a while to finish starting the simulator, and apps can't launch before that.
             xcrun simctl bootstatus "$SIMULATOR" -b || true
             xcrun simctl install "$SIMULATOR" build/Build/Products/Debug-iphonesimulator/Tsuzuki.app
-            xcodebuild test-without-building "${args[@]}" ${{ matrix.part == 'Screens' && '-only-testing:TsuzukiUITests/ScreenTests' || '-skip-testing:TsuzukiUITests/ScreenTests' }} -parallel-testing-enabled NO -resultBundlePath Results.xcresult >> test.log 2>&1 && ok=0
+            xcodebuild test-without-building "${args[@]}" ${{ matrix.part == 'Features' && '-skip-testing:TsuzukiUITests/ScreenTests -skip-testing:TsuzukiUITests/ReadingTests' || format('-only-testing:TsuzukiUITests/{0}Tests', matrix.part) }} -parallel-testing-enabled NO -resultBundlePath Results.xcresult >> test.log 2>&1 && ok=0
           fi
           grep -E "error:|Test (Case|Suite|run)|✘|✔|measured|BUILD|TEST" test.log | sort -u | tail -150
           [ $ok = 0 ] || grep -nE -A25 "SwiftCompile.*failed|Stack dump|Please submit" test.log | cut -c1-600 | head -80

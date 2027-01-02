@@ -36,7 +36,7 @@ struct LibraryScreen: View {
 
     private var shown: [ShelfItem] {
         let matches = (items ?? []).filter { item in
-            (category == nil || memberships[item.id]?.contains(category!) == true) && filter.matches(item)
+            isIn(category, item) && filter.matches(item)
                 && (query.isEmpty || item.manga.title.localizedStandardContains(query)
                     || (item.manga.authors + item.manga.artists).contains { $0.localizedStandardContains(query) })
         }
@@ -127,23 +127,33 @@ struct LibraryScreen: View {
         }
     }
 
-    private func count(_ id: String?) -> Int { (items ?? []).count { id == nil || memberships[$0.id]?.contains(id!) == true } }
+    private func isIn(_ id: String?, _ item: ShelfItem) -> Bool {
+        guard let id else { return true }
+        if let rule = categories.first(where: { $0.id == id })?.rule { return rule.matches(item) }
+        return memberships[item.id]?.contains(id) == true
+    }
+
+    private func count(_ id: String?) -> Int { (items ?? []).count { isIn(id, $0) } }
 
     private var categoryBar: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip("All", id: nil)
-                ForEach(categories) { chip($0.name, id: $0.id) }
+                ForEach(categories) { chip($0.name, id: $0.id, isSmart: $0.rule != nil) }
             }
             .padding(.horizontal, 16).padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
     }
 
-    private func chip(_ name: String, id: String?) -> some View {
+    private func chip(_ name: String, id: String?, isSmart: Bool = false) -> some View {
         let isOn = category == id
         return Button { withAnimation(.snappy) { category = id } } label: {
-            Text(app.preferences.showCategoryCounts ? "\(name)  \(count(id))" : name).font(.subheadline.weight(.medium))
+            HStack(spacing: 5) {
+                if isSmart { Image(systemName: "sparkles").font(.caption).accessibilityHidden(true) }
+                Text(app.preferences.showCategoryCounts ? "\(name)  \(count(id))" : name)
+            }
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(isOn ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: .capsule)

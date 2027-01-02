@@ -22,6 +22,7 @@ struct TsuzukiApp: App {
             RootView()
                 .environment(app)
                 .task { await app.start() }
+                .onOpenURL { app.offerImport([$0]) }
         }
         .onChange(of: phase) { _, phase in
             switch phase {
