@@ -156,6 +156,81 @@ final class ReadingTests: AppTestCase {
         XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chapter 20' AND value == 'Read'")).firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// Counts pages across chapters, so a jump to another chapter shows up too. Demo chapters have 8 pages.
+    private func place(_ app: XCUIApplication) -> Int {
+        let slider = app.sliders["Page"]
+        if !slider.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        XCTAssert(slider.waitForExistence(timeout: 5))
+        sleep(1)
+        let title = app.buttons.matching(NSPredicate(format: "label CONTAINS ', Chapter ' OR label CONTAINS 'Foxes Chapter '")).firstMatch.label
+        func number(_ text: String, after: String) -> Int { text.components(separatedBy: after).last.flatMap { Int($0.prefix { $0.isNumber }) } ?? -100 }
+        return number(title, after: "Chapter ") * 8 + number(slider.value as? String ?? "", after: "Page ")
+    }
+
+    func testDoubleTapKeepsThePlaceInWebtoons() {
+        let app = launch()
+        cover("Paper Foxes", in: app).tap()
+        let start = app.buttons["Start Reading"]
+        XCTAssert(start.waitForExistence(timeout: 10))
+        start.tap()
+        XCTAssert(app.sliders["Page"].waitForExistence(timeout: 10))
+        // Several chapters in, where a wrong position is far away.
+        for _ in 0..<8 where place(app) < 33 { for _ in 0..<5 { app.swipeUp(velocity: .fast) }; sleep(2) }
+        XCTAssertGreaterThan(place(app), 32)
+        for (x, y) in [(0.5, 0.5), (0.3, 0.25), (0.7, 0.7), (0.9, 0.5), (0.1, 0.4)] {
+            let before = place(app), spot = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+            for step in ["in", "out"] {
+                spot.doubleTap()
+                sleep(1)
+                // A small scroll makes the reader work out its page again.
+                drag(app, from: CGVector(dx: 0.5, dy: 0.5), to: CGVector(dx: 0.5, dy: 0.46), hold: 0.3)
+                sleep(1)
+                XCTAssertLessThanOrEqual(abs(place(app) - before), 1, "Zooming \(step) at \(x), \(y)")
+            }
+        }
+        // Zooming while the strip is still moving.
+        let before = place(app)
+        app.swipeUp(velocity: .fast)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        sleep(1)
+        let after = place(app)
+        XCTAssert((before - 1...before + 8).contains(after), "From \(before) to \(after)")
+        snap("webtoon-double-tap")
+        app.pinch(withScale: 0.4, velocity: -2)
+        sleep(1)
+        drag(app, from: CGVector(dx: 0.5, dy: 0.5), to: CGVector(dx: 0.5, dy: 0.46), hold: 0.3)
+        XCTAssertLessThanOrEqual(abs(place(app) - after), 1, "Pinching out")
+    }
+
+    func testDoubleTapKeepsThePage() {
+        let app = launch()
+        cover("Cartographer", in: app).tap()
+        let resume = button("Continue Chapter", in: app)
+        XCTAssert(resume.waitForExistence(timeout: 10))
+        resume.tap()
+        let slider = app.sliders["Page"]
+        XCTAssert(slider.waitForExistence(timeout: 10))
+        sleep(1)
+        for x in [0.5, 0.9, 0.1] {
+            let spot = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
+            spot.doubleTap()
+            sleep(1); snap("double-tap-\(x)")
+            // Dragging a zoomed page only moves around it, even at its edge.
+            for end in [0.85, 0.15] { drag(app, from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: end, dy: 0.4)); sleep(1) }
+            XCTAssert(slider.exists, "Zooming at \(x) turned the page")
+            XCTAssertEqual(slider.value as? String, "Page 4 of 8")
+            spot.doubleTap()
+            sleep(1)
+            XCTAssertEqual(slider.value as? String, "Page 4 of 8")
+        }
+        // Turning pages works again afterwards.
+        app.swipeRight(velocity: .fast)
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(slider.waitForExistence(timeout: 5))
+        XCTAssertEqual(slider.value as? String, "Page 5 of 8")
+    }
+
     func testLandscapeAndReaderSettings() {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let app = launch("-theme-light")

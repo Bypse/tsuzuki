@@ -65,8 +65,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         view.addSubview(pager.view)
         pager.didMove(toParent: self)
 
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
-        double.numberOfTapsRequired = 2
+        let double = DoubleTapGesture(target: self, action: #selector(doubleTapped))
         double.name = "double"
         double.delegate = self
         let single = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -114,12 +113,23 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     private func controller(_ item: ReaderItem) -> PageItemController {
-        PageItemController(item: item, model: model, isReversed: isReversed)
+        let page = PageItemController(item: item, model: model, isReversed: isReversed)
+        // A zoomed page moves under the finger, so reaching its edge mustn't turn it.
+        page.onZoom = { [weak self, weak page] in
+            guard let self, page === visible else { return }
+            allowSwiping()
+        }
+        return page
     }
 
     private func set(_ item: ReaderItem) {
         pager.setViewControllers([controller(item)], direction: .forward, animated: false)
+        allowSwiping()
         model.show(item)
+    }
+
+    private func allowSwiping() {
+        for case let scroll as UIScrollView in pager.view.subviews { scroll.isScrollEnabled = visible?.isZoomed != true }
     }
 
     /// The pager remembers neighbors, including missing ones. Setting the same page again makes it ask again.
@@ -154,6 +164,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     private func finishedMoving() {
         isMoving = false
+        allowSwiping()
         if let item = visible?.item { model.show(item) }
         if needsRefresh, var latest = state {
             needsRefresh = false
@@ -197,12 +208,15 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         onTap(action)
     }
 
-    @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) { visible?.toggleZoom(at: gesture) }
+    @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
+        guard !isMoving else { return }
+        visible?.toggleZoom(at: gesture)
+    }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if touch.view is UIControl { return false }
-        // Edge taps turn pages at once, without waiting to see whether a second tap follows.
-        return gesture.name != "double" || visible?.isZoomed == true || action(at: touch.location(in: view)) == .menu
+        // Chapter cards can't zoom, so taps there don't wait for a second one.
+        return gesture.name != "double" || visible?.canZoom == true
     }
 
     override var canBecomeFirstResponder: Bool { true }
@@ -235,6 +249,7 @@ final class PageItemController: UIViewController, UIScrollViewDelegate {
     private var pages: [PageImageView] = []
     private var boundary: BoundaryView?
     private var lastSize = CGSize.zero
+    var onZoom: () -> Void = {}
 
     init(item: ReaderItem, model: ReaderModel, isReversed: Bool) {
         self.item = item
@@ -306,6 +321,7 @@ final class PageItemController: UIViewController, UIScrollViewDelegate {
 
     // MARK: Zoom
 
+    var canZoom: Bool { !pages.isEmpty }
     var isZoomed: Bool { scroll.zoomScale > 1.01 }
 
     func resetZoom() { scroll.setZoomScale(1, animated: false) }
@@ -319,4 +335,5 @@ final class PageItemController: UIViewController, UIScrollViewDelegate {
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { onZoom() }
 }

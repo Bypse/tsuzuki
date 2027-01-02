@@ -37,6 +37,12 @@ final class StripLayout: UICollectionViewLayout {
     private var contentWidth: CGFloat { max(viewWidth, itemWidth) }
 
     override func prepare() {
+        super.prepare()
+        measure()
+    }
+
+    /// Works out every position. Also called directly, to know where things will be before they're drawn.
+    func measure() {
         offsets = [0]
         offsets.reserveCapacity(ratios.count + 1)
         for (index, ratio) in ratios.enumerated() { offsets.append(offsets[index] + (fixedHeights[index] ?? (ratio * itemWidth).rounded())) }
@@ -85,7 +91,13 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     private var style: ImageStyle?
     private var lastReport: ReaderItem?
     private var lastWidth: CGFloat = 0
-    private var pinchStart: CGFloat = 1
+    private var pinchStart: (scale: CGFloat, spot: Spot?) = (1, nil)
+    /// Shapes learned since the last layout.
+    private var newRatios: [ReaderItem: CGFloat] = [:]
+    /// True while the strip is being resized, when its position means nothing yet.
+    private var isResizing = false
+    private var isMovingUp = false
+    private var lastY: CGFloat = 0
     var onTap: (TapAction) -> Void = { _ in }
     var onSwipe: () -> Void = {}
     private(set) var closing: CloseGesture?
@@ -114,9 +126,9 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
         collection.register(BoundaryCell.self, forCellWithReuseIdentifier: "boundary")
         view.addSubview(collection)
 
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
-        double.numberOfTapsRequired = 2
-        double.name = "double"
+        // Two fingers zoom, and would otherwise also scroll against the zooming.
+        collection.panGestureRecognizer.maximumNumberOfTouches = 1
+        let double = DoubleTapGesture(target: self, action: #selector(doubleTapped))
         double.delegate = self
         let single = UITapGestureRecognizer(target: self, action: #selector(tapped))
         single.require(toFail: double)
@@ -245,18 +257,34 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
         setOffset(frame.minY + frame.height * anchor.fraction)
     }
 
-    /// Uses an image's real shape once it's known, without moving what's being read.
-    private func setRatio(_ ratio: CGFloat, for item: ReaderItem) {
-        guard abs((ratios[item] ?? 0) - ratio) > 0.001 else { return }
-        ratios[item] = ratio
-        guard let index = items.firstIndex(of: item) else { return }
-        let old = layout.frame(index)
-        let isAbove = old.maxY <= collection.contentOffset.y + 1
-        layout.ratios[index] = ratio
+    private func learn(_ ratio: CGFloat, for item: ReaderItem) {
+        guard abs((newRatios[item] ?? ratios[item] ?? 0) - ratio) > 0.001 else { return }
+        if newRatios.isEmpty { DispatchQueue.main.async { [weak self] in self?.applyRatios() } }
+        newRatios[item] = ratio
+    }
+
+    /// Uses the images' real shapes, all at once, without moving what's being read.
+    private func applyRatios() {
+        let top = collection.contentOffset.y
+        var shift: CGFloat = 0
+        for (item, ratio) in newRatios {
+            ratios[item] = ratio
+            guard let index = items.firstIndex(of: item), layout.ratios.indices.contains(index) else { continue }
+            let old = layout.frame(index)
+            layout.ratios[index] = ratio
+            // When scrolling back up, a page comes in from its end, so its end stays put.
+            if old.maxY <= top + 1 || (isMovingUp && old.minY < top - 1) { shift += (ratio * layout.itemWidth).rounded() - old.height }
+        }
+        newRatios = [:]
+        layout.measure()
         let context = UICollectionViewLayoutInvalidationContext()
         // Adjusting through the context keeps a fling going.
-        if isAbove { context.contentOffsetAdjustment.y = (ratio * layout.itemWidth).rounded() - old.height }
+        context.contentOffsetAdjustment.y = shift
+        isResizing = true
         layout.invalidateLayout(with: context)
+        collection.layoutIfNeeded()
+        isResizing = false
+        lastY = collection.contentOffset.y
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
@@ -275,7 +303,7 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
                 cell.page.onImage = { [weak self] image in
                     // Outside the cell request, because it changes the layout.
                     let ratio = image.size.height / max(1, image.size.width)
-                    DispatchQueue.main.async { self?.setRatio(ratio, for: item) }
+                    self?.learn(ratio, for: item)
                 }
                 cell.page.load(ref, model: model)
             }
@@ -295,6 +323,9 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { onSwipe() }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isResizing else { return }
+        if scrollView.contentOffset.y != lastY { isMovingUp = scrollView.contentOffset.y < lastY }
+        lastY = scrollView.contentOffset.y
         if scrollView.isTracking || scrollView.isDecelerating { report() }
     }
 
@@ -352,34 +383,66 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
     }
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
-        zoom(to: layout.scale > 1.01 ? 1 : 2.2, around: gesture.location(in: view))
+        let point = gesture.location(in: view)
+        guard let spot = spot(at: point) else { return }
+        zoom(to: layout.scale > 1.01 ? 1 : 2.2, keeping: spot, at: point)
     }
 
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+        let point = gesture.location(in: view)
         switch gesture.state {
-        case .began: pinchStart = layout.scale
-        case .changed: zoom(to: min(4, max(1, pinchStart * gesture.scale)), around: gesture.location(in: view))
-        default: if layout.scale < 1.05 { zoom(to: 1, around: gesture.location(in: view)) }
+        case .began: pinchStart = (layout.scale, spot(at: point))
+        case .changed:
+            // With one finger left, the middle of the pinch would jump to it.
+            guard let spot = pinchStart.spot, gesture.numberOfTouches > 1 else { return }
+            zoom(to: min(4, max(1, pinchStart.scale * gesture.scale)), keeping: spot, at: point)
+        default:
+            if layout.scale < 1.05, layout.scale != 1, let spot = spot(at: point) { zoom(to: 1, keeping: spot, at: point) }
         }
     }
 
-    /// Scales the strip while the point under the fingers stays put.
-    private func zoom(to scale: CGFloat, around point: CGPoint) {
-        guard scale != layout.scale, !items.isEmpty else { return }
-        let y = collection.contentOffset.y + point.y, index = layout.index(at: y), old = layout.frame(index)
-        let fractionX = (collection.contentOffset.x + point.x - old.minX) / max(1, old.width), fractionY = (y - old.minY) / max(1, old.height)
+    /// A place on a page, as fractions of its size, so it survives any change of scale.
+    private struct Spot { let item: ReaderItem; let x: CGFloat; let y: CGFloat }
+
+    private func spot(at point: CGPoint) -> Spot? {
+        let x = collection.contentOffset.x + point.x, y = collection.contentOffset.y + point.y
+        let index = layout.index(at: y), frame = layout.frame(index)
+        guard items.indices.contains(index), frame.width > 0, frame.height > 0 else { return nil }
+        return Spot(item: items[index], x: (x - frame.minX) / frame.width, y: (y - frame.minY) / frame.height)
+    }
+
+    /// Scales the strip and puts a spot on it at a point on screen.
+    private func zoom(to scale: CGFloat, keeping spot: Spot, at point: CGPoint) {
+        guard let index = items.firstIndex(of: spot.item) else { return }
+        // Scrolling that hasn't finished would carry on toward its old position, which is a different page at the new scale.
+        if collection.isTracking || collection.isDragging {
+            collection.panGestureRecognizer.isEnabled = false
+            collection.panGestureRecognizer.isEnabled = true
+        }
+        collection.setContentOffset(collection.contentOffset, animated: false)
+        isResizing = true
         layout.scale = scale
+        layout.measure()
+        let frame = layout.frame(index), size = layout.collectionViewContentSize
+        let offset = CGPoint(
+            x: min(max(0, frame.minX + frame.width * spot.x - point.x), max(0, size.width - collection.bounds.width)),
+            y: min(max(0, frame.minY + frame.height * spot.y - point.y), max(0, size.height - collection.bounds.height)))
         layout.invalidateLayout()
+        // Moved before the layout, so pages at the old position are never loaded.
+        collection.setContentOffset(offset, animated: false)
         collection.layoutIfNeeded()
-        let new = layout.frame(index), size = layout.collectionViewContentSize
-        collection.contentOffset = CGPoint(
-            x: min(max(0, new.minX + new.width * fractionX - point.x), max(0, size.width - collection.bounds.width)),
-            y: min(max(0, new.minY + new.height * fractionY - point.y), max(0, size.height - collection.bounds.height)))
+        // The new size may have limited the move the first time.
+        if abs(collection.contentOffset.y - offset.y) > 1 || abs(collection.contentOffset.x - offset.x) > 1 {
+            collection.setContentOffset(offset, animated: false)
+            collection.layoutIfNeeded()
+        }
+        isResizing = false
+        lastY = collection.contentOffset.y
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if touch.view is UIControl { return false }
-        return gesture.name != "double" || layout.scale > 1.01 || action(at: touch.location(in: view)) == .menu
+        return true
     }
 
     override var canBecomeFirstResponder: Bool { true }
