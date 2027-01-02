@@ -49,7 +49,8 @@ import UIKit
         #expect(try Data(contentsOf: url).count < text.count / 2)
         let book = try ComicBook(url)
         #expect(book.count == 3)
-        #expect(try book.page(0) == picture(50) && (try book.page(1)) == image)
+        #expect(try book.page(0) == picture(50))
+        #expect(try book.page(1) == image)
         #expect(throws: SourceError.notFound) { try book.page(3) }
     }
 
@@ -153,7 +154,8 @@ import UIKit
 
     @Test func pagesForOtherApps() throws {
         let image = picture(900, 9000), file = try PageExport.file(image, named: "A/B: Page 1")
-        #expect(file.lastPathComponent == "A B  Page 1.jpg" && (try Data(contentsOf: file)) == image)
+        #expect(file.lastPathComponent == "A B  Page 1.jpg")
+        #expect(try Data(contentsOf: file) == image)
         #expect(throws: (any Error).self) { try PageExport.file(Data("no".utf8), named: "x") }
         for y in [0, 0.5, 1] {
             let cover = try #require(UIImage(data: PageExport.cover(image, around: y))?.cgImage)

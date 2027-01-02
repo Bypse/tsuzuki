@@ -5,7 +5,8 @@ import SourceKit
 /// Extensions on every connected Suwayomi server.
 @MainActor @Observable
 final class ExtensionManager {
-    private unowned let app: AppModel
+    /// Kept on purpose: there is one of each for as long as the app runs.
+    private let app: AppModel
     private(set) var lists: [String: [SuwayomiExtension]] = [:]
     private(set) var problems: [String: any Error] = [:]
     /// Extensions being changed, as "server|package".
