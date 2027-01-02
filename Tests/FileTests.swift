@@ -129,7 +129,10 @@ import UIKit
         #expect(numbers(["S 1.cbz", "S 2.cbz"]) == [2, 1])
         #expect(numbers(["Extra.cbz", "S 1.cbz"]) == [nil, nil])
         #expect(numbers(["Volume 1/ch 1.cbz", "Volume 2/ch 1.cbz"]) == [nil, nil])
-        #expect(LocalSource.chapters(["S/Volume 1/ch 1.cbz"], in: "S")[0].title == "Volume 1 ch 1")
+        let named = LocalSource.chapters(["S/Volume 1/ch 1 - Dawn.cbz", "S/Bonus/Extra.cbz"], in: "S")
+        #expect(named.map(\.title) == ["Bonus Extra", "Volume 1 ch 1 - Dawn"])
+        let clear = LocalSource.chapters(["S/Volume 1/ch 1 - Dawn.cbz"], in: "S")[0]
+        #expect(clear.title == "Dawn" && clear.number == 1 && clear.volume == "1")
     }
 
     @Test func addingFiles() async throws {
@@ -148,7 +151,7 @@ import UIKit
         #expect(LocalSource.books(in: "Story", root: root).count == 2)
         #expect(FileManager.default.fileExists(atPath: first.path))
         #expect(await FileImport.add([pages], to: "Folders", root: root).added == 2)
-        #expect(LocalSource.books(in: "Folders", root: root) == ["Folders/Folder Story", "Folders/extra"])
+        #expect(LocalSource.books(in: "Folders", root: root) == ["Folders/extra", "Folders/Folder Story"])
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Folders/Folder Story").path) == ["1.jpg"])
     }
 

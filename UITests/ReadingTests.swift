@@ -115,8 +115,10 @@ final class ReadingTests: AppTestCase {
         drag(app, from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.85))
         XCTAssert(slider.waitForNonExistence(timeout: 5))
         sleep(1)
-        // The manga page goes back from the middle too.
-        drag(app, from: CGVector(dx: 0.4, dy: 0.3), to: CGVector(dx: 0.95, dy: 0.3))
+        // The manga page goes back from well inside the edge too. iOS cancels a slow drag that ends near the middle.
+        snap("before-back-swipe")
+        drag(app, from: CGVector(dx: 0.25, dy: 0.3), to: CGVector(dx: 0.97, dy: 0.3))
+        sleep(1); snap("after-back-swipe")
         XCTAssert(resume.waitForNonExistence(timeout: 5))
         XCTAssert(cover("Paper Foxes", in: app).isHittable)
     }
@@ -251,6 +253,9 @@ final class ReadingTests: AppTestCase {
         app.buttons["Reader Settings"].tap()
         XCTAssert(app.switches["Only for this manga"].waitForExistence(timeout: 5) || app.swipeUpAndFindSwitch("Only for this manga"))
         snap("reader-settings")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        sleep(2); snap("after-reader-settings")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
     }
 
 }

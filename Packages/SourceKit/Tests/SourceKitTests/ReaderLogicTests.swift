@@ -31,6 +31,11 @@ import Testing
 }
 
 @Suite struct ComicFileNameTests {
+    @Test func titles() {
+        #expect(ComicFileName("Saga ch 3 - The Fall [Group]").title == "The Fall")
+        #expect(ComicFileName("Saga v1 ch 3").title.isEmpty && ComicFileName("Saga 3").title.isEmpty)
+    }
+
     @Test(arguments: [
         ("One Piece v02 ch 12.5 [Group]", 12.5, "2", nil, "One Piece"), ("Chapter 003", 3, nil, nil, "Chapter 003"), ("Title_c014_(2019)", 14, nil, nil, "Title"),
         ("Berserk Vol. 1", nil, "1", nil, "Berserk"), ("Saga #7", 7, nil, nil, "Saga"), ("012", nil, nil, 12, "012"), ("Naruto - 700", nil, nil, 700, "Naruto"),

@@ -118,7 +118,7 @@ struct LocalSource: MangaSource {
         let known = numbers.compactMap(\.self)
         let isClear = known.count == books.count && Set(known).count == known.count
         let result = zip(books, zip(names, zip(parsed, numbers))).map { book, item in
-            ChapterInfo(id: book, mangaID: mangaID, title: item.0, number: isClear ? item.1.1 : nil, volume: item.1.0.volume, date: date(book))
+            ChapterInfo(id: book, mangaID: mangaID, title: isClear ? item.1.0.title : item.0, number: isClear ? item.1.1 : nil, volume: item.1.0.volume, date: date(book))
         }
         return isClear ? result.sorted { ($0.number ?? 0) > ($1.number ?? 0) } : result.reversed()
     }

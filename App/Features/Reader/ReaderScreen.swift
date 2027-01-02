@@ -110,6 +110,7 @@ private struct ReaderContent: View {
             try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled { withAnimation { hasJustJumped = false } }
         }
+        .ignoresSafeArea(.keyboard)
         .sheet(item: $model.chosenPage) { PageSheet(model: model, chosen: $0) }
         .statusBarHidden(!controlsVisible)
         .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)

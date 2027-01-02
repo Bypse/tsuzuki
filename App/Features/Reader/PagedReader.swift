@@ -231,6 +231,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     override var canBecomeFirstResponder: Bool { true }
 
+    /// Listening for a keyboard's keys must never bring up the one on screen, which iOS otherwise does after a sheet closes.
+    private let noKeyboard = UIView()
+    override var inputView: UIView? { noKeyboard }
+
     override var keyCommands: [UIKeyCommand]? {
         [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, " "].map {
             let command = UIKeyCommand(input: $0, modifierFlags: [], action: #selector(keyPressed))

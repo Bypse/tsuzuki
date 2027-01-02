@@ -47,7 +47,7 @@ enum PageExport {
         }
         let folder = FileManager.default.temporaryDirectory.appending(path: "Pages")
         try? FileManager.default.removeItem(at: folder)
-        let url = folder.appending(path: "\(FileImport.folderName(name)).\(type.preferredFilenameExtension ?? "jpg")")
+        let url = folder.appending(path: "\(FileImport.folderName(name)).\(type == .jpeg ? "jpg" : type.preferredFilenameExtension ?? "jpg")")
         try SavedPictures.write(data, to: url)
         return url
     }

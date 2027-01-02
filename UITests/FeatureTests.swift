@@ -25,6 +25,7 @@ final class FeatureTests: AppTestCase {
         XCTAssert(app.navigationBars["Page 4"].waitForNonExistence(timeout: 10))
         app.buttons["Bookmark or Share"].tap()
         sleep(1); snap("bookmark-menu")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
         app.buttons["Bookmark This Page"].tap()
         sleep(1)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -57,7 +58,9 @@ final class FeatureTests: AppTestCase {
         let slider = read("Cartographer", in: app)
         let title = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Cartographer' AND label CONTAINS 'Chapter'")).firstMatch
         let chapter = title.label
-        slider.adjust(toNormalizedSliderPosition: 0)
+        // Pages run from right to left here, so the first one is at the right end.
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 4.0 / 7, dy: 0.5))
+            .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
         let back = button("Back to Page 4", in: app)
         XCTAssert(back.waitForExistence(timeout: 5), slider.value as? String ?? "")
         sleep(1); snap("jump-back")

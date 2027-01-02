@@ -458,6 +458,10 @@ final class WebtoonController: UIViewController, UICollectionViewDataSource, UIC
 
     override var canBecomeFirstResponder: Bool { true }
 
+    /// Listening for a keyboard's keys must never bring up the one on screen, which iOS otherwise does after a sheet closes.
+    private let noKeyboard = UIView()
+    override var inputView: UIView? { noKeyboard }
+
     override var keyCommands: [UIKeyCommand]? {
         [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, " "].map {
             let command = UIKeyCommand(input: $0, modifierFlags: [], action: #selector(keyPressed))

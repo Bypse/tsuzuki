@@ -154,8 +154,10 @@ struct MangaScreen: View {
             if !manga.synopsis.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(Self.markdown(manga.synopsis)).font(.callout).lineSpacing(2).lineLimit(showsFullSynopsis ? nil : 4)
-                    Button(showsFullSynopsis ? "Show Less" : "Show More") { withAnimation(.snappy) { showsFullSynopsis.toggle() } }
-                        .font(.callout.weight(.semibold)).buttonStyle(.borderless)
+                    if manga.synopsis.count > (sizeClass == .regular ? 340 : 150) || manga.synopsis.contains("\n") {
+                        Button(showsFullSynopsis ? "Show Less" : "Show More") { withAnimation(.snappy) { showsFullSynopsis.toggle() } }
+                            .font(.callout.weight(.semibold)).buttonStyle(.borderless)
+                    }
                 }
             }
             if !manga.genres.isEmpty {
