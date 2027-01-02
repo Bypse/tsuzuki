@@ -13,6 +13,8 @@ public struct Backup: Codable, Sendable {
     public var memberships: [String: Set<String>]
     public var sessions: [ReadingSession]
     public var servers: [Server]
+    /// Missing in backups made before version 1.2.
+    public var pageBookmarks: [PageBookmark]?
     /// App settings, encoded by the app.
     public var settings: Data?
 
@@ -68,12 +70,17 @@ public extension LibraryStore {
     func makeBackup(settings: Data? = nil, now: Date = Date()) async throws -> Backup {
         try await database.read { db in
             // Manga that were only looked at aren't worth saving.
-            let manga = try Manga.filter(sql: "inLibrary OR lastReadAt IS NOT NULL").fetchAll(db)
+            var manga = try Manga.filter(sql: "inLibrary OR lastReadAt IS NOT NULL OR id IN (SELECT mangaID FROM pageBookmark)").fetchAll(db)
+            // Chosen covers are pictures on this device, which a backup doesn't contain.
+            for index in manga.indices where manga[index].hasCustomCover {
+                (manga[index].cover, manga[index].originalCover) = (manga[index].originalCover, nil)
+            }
             let ids = Set(manga.map(\.id))
             return Backup(
                 createdAt: now, manga: manga, chapters: try Chapter.fetchAll(db).filter { ids.contains($0.mangaID) },
                 categories: try Self.categories(db), memberships: try Self.memberships(db),
-                sessions: try ReadingSession.fetchAll(db), servers: try Self.servers(db), settings: settings)
+                sessions: try ReadingSession.fetchAll(db), servers: try Self.servers(db),
+                pageBookmarks: try PageBookmark.fetchAll(db), settings: settings)
         }
     }
 
@@ -110,6 +117,7 @@ public extension LibraryStore {
                     try MangaCategory(mangaID: manga, categoryID: category).save(db)
                 }
             }
+            for mark in backup.pageBookmarks ?? [] { try Self.add(db, mark) }
             for session in backup.sessions { try session.save(db) }
         }
     }

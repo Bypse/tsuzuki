@@ -23,6 +23,8 @@ public struct Manga: Codable, Hashable, Sendable, Identifiable, FetchableRecord,
     public var remoteID: String
     public var title: String
     public var cover: ImageRef?
+    /// The source's cover, while `cover` is one chosen from a page.
+    public var originalCover: ImageRef?
     public var synopsis = ""
     public var authors: [String] = []
     public var artists: [String] = []
@@ -49,9 +51,13 @@ public struct Manga: Codable, Hashable, Sendable, Identifiable, FetchableRecord,
 
     public var source: SourceID { SourceID(rawValue: sourceID) }
 
+    /// Pictures chosen here have addresses like `cover://custom/name.jpg`, which the app finds in its own folder.
+    public static let customCoverScheme = "cover"
+    public var hasCustomCover: Bool { cover?.url.scheme == Self.customCoverScheme }
+
     mutating func apply(_ details: MangaDetails) {
         title = details.summary.title
-        cover = details.summary.cover ?? cover
+        if hasCustomCover { originalCover = details.summary.cover ?? originalCover } else { cover = details.summary.cover ?? cover }
         synopsis = details.synopsis
         authors = details.authors
         artists = details.artists
@@ -109,6 +115,8 @@ public struct Chapter: Codable, Hashable, Sendable, Identifiable, FetchableRecor
     }
 
     public var isStarted: Bool { !isRead && lastPage > 0 }
+    /// Comes from a file on this device, so there's nothing to download.
+    public var isOwnFile: Bool { id.hasPrefix(SourceID.files.rawValue + "|") }
 }
 
 public struct LibraryCategory: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
@@ -116,11 +124,14 @@ public struct LibraryCategory: Codable, Hashable, Sendable, Identifiable, Fetcha
     public var id: String
     public var name: String
     public var position: Int
+    /// Set for categories that fill themselves.
+    public var rule: SmartRule?
 
-    public init(id: String = UUID().uuidString, name: String, position: Int) {
+    public init(id: String = UUID().uuidString, name: String, position: Int, rule: SmartRule? = nil) {
         self.id = id
         self.name = name
         self.position = position
+        self.rule = rule
     }
 }
 

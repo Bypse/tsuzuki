@@ -33,6 +33,103 @@ private let start = Date(timeIntervalSince1970: 1_700_000_000)
         #expect(try await store.database.read { try LibraryStore.updates($0) }.map(\.chapter.number) == [3])
     }
 
+    @Test func smartRules() throws {
+        func item(unread: Int, total: Int, _ change: (inout Manga) -> Void = { _ in }) -> ShelfItem {
+            var manga = Manga(source: .mangaDex, summary: MangaSummary(id: "m", title: "M"))
+            change(&manga)
+            return ShelfItem(manga: manga, unread: unread, downloaded: 0, total: total, newestChapter: start - 3 * 86400)
+        }
+        func matches(_ conditions: Set<SmartRule.Condition>, _ item: ShelfItem) -> Bool { SmartRule(conditions: conditions).matches(item, now: start) }
+        #expect(matches([.almostFinished], item(unread: 2, total: 10)) && !matches([.almostFinished], item(unread: 3, total: 10)))
+        #expect(!matches([.almostFinished], item(unread: 0, total: 10)) && matches([.caughtUp], item(unread: 0, total: 10)))
+        #expect(!matches([.caughtUp], item(unread: 0, total: 0)) && !matches([.almostFinished], item(unread: 0, total: 0)))
+        let old = item(unread: 5, total: 10) { $0.lastReadAt = start - 31 * 86400 }, recent = item(unread: 5, total: 10) { $0.lastReadAt = start - 86400 }
+        #expect(matches([.notReadLately, .unread], old) && !matches([.notReadLately], recent) && !matches([.notReadLately, .caughtUp], old))
+        #expect(matches([.newChapters], old) && !matches([.notStarted], old) && matches([.notStarted], item(unread: 4, total: 4)))
+        let drama = item(unread: 1, total: 1) { $0.genres = ["Drama"] }
+        #expect(SmartRule(genre: "drama").matches(drama) && !SmartRule(genre: "Action").matches(drama))
+        #expect(!SmartRule().matches(drama) && !SmartRule(sourceID: "files").matches(drama))
+        let rule = SmartRule(conditions: [.unread, .completed], genre: "Drama")
+        #expect(try JSONDecoder().decode(SmartRule.self, from: JSONEncoder().encode(rule)) == rule)
+        #expect(try JSONDecoder().decode(SmartRule.self, from: Data(#"{"conditions": ["unread", "later"]}"#.utf8)) == SmartRule(conditions: [.unread]))
+    }
+
+    @Test func pageBookmarksSurviveBackupsAndMigration() async throws {
+        let old = try await addManga([info(2), info(1)]), new = try await addManga([info(1, "B")], id: "n")
+        let (first, second) = (PageBookmark(mangaID: old.id, chapterID: "mangadex|1.0A", page: 3), PageBookmark(mangaID: old.id, chapterID: "mangadex|2.0A", page: 1))
+        try await store.add([second, first])
+        try await store.add([PageBookmark(mangaID: old.id, chapterID: "mangadex|1.0A", page: 3)]) // Already marked.
+        func marks() async throws -> [PageBookmark] { try await store.read { try LibraryStore.bookmarkedPages($0) }.map(\.bookmark) }
+        let before = try await marks()
+        #expect(before.map(\.id) == [first.id, second.id])
+        let rule = SmartRule(conditions: [.unread])
+        try await store.saveCategories([LibraryCategory(name: "Later", position: 0, rule: rule)])
+        try await store.setCover(ImageRef(url: URL(string: "cover://custom/a.jpg")!), for: old.id)
+
+        let backup = try Backup.decode(try await store.makeBackup().encoded())
+        #expect(backup.manga.allSatisfy { !$0.hasCustomCover })
+        let other = try LibraryStore.inMemory()
+        try await other.restore(backup)
+        #expect(try await other.read { try LibraryStore.bookmarkedPages($0) }.count == 2)
+        #expect(try await other.read { try LibraryStore.categories($0) }.map(\.rule) == [rule])
+
+        // Only the chapter the new version has can move.
+        let record = try await store.migrate(from: old.id, to: new.id, needsSync: false)
+        #expect(Set(try await marks().map { [$0.mangaID, $0.chapterID] }) == [[new.id, "mangadex|1.0B"], [old.id, "mangadex|2.0A"]])
+        try await store.undo(record)
+        #expect(try await marks().map(\.chapterID) == before.map(\.chapterID))
+        try await store.delete(manga: old.id)
+        #expect(try await marks().isEmpty)
+    }
+
+    @Test func oldBackupsWithoutBookmarksStillOpen() async throws {
+        _ = try await addManga([info(1)])
+        var json = try #require(try JSONSerialization.jsonObject(with: try await store.makeBackup().encoded()) as? [String: Any])
+        json["pageBookmarks"] = nil
+        #expect(try Backup.decode(JSONSerialization.data(withJSONObject: json)).pageBookmarks == nil)
+    }
+
+    @Test func chosenCoversOutlastRefreshes() async throws {
+        let manga = try await addManga([info(1)])
+        func refresh(_ name: String) async throws {
+            let cover = ImageRef(url: URL(string: "https://a.test/\(name)")!)
+            try await store.refresh(manga.id, details: MangaDetails(summary: MangaSummary(id: "m", title: "M", cover: cover)), chapters: [info(1)])
+        }
+        func cover() async throws -> String? { try await store.manga(manga.id)?.cover?.url.lastPathComponent }
+        try await refresh("old")
+        try await store.setCover(ImageRef(url: URL(string: "cover://custom/mine")!), for: manga.id)
+        try await store.setCover(ImageRef(url: URL(string: "cover://custom/mine2")!), for: manga.id)
+        try await refresh("new")
+        #expect(try await cover() == "mine2")
+        try await store.setCover(nil, for: manga.id)
+        #expect(try await cover() == "new")
+    }
+
+    @Test func libraryFromVersionOneOpens() async throws {
+        let queue = try DatabaseQueue()
+        try LibraryStore.migrator.migrate(queue, upTo: "v1")
+        try await queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO manga (id, sourceID, remoteID, title, cover, synopsis, authors, artists, genres, status, inLibrary)
+                VALUES ('mangadex|m', 'mangadex', 'm', 'Old', '{"url":"https://a.test/c"}', '', '[]', '[]', '[]', 'ongoing', 1);
+                INSERT INTO category (id, name, position) VALUES ('c', 'Mine', 0);
+                INSERT INTO mangaCategory (mangaID, categoryID) VALUES ('mangadex|m', 'c');
+                """)
+        }
+        let store = try LibraryStore(queue)
+        #expect(try await store.read { try LibraryStore.library($0) }.map(\.manga.title) == ["Old"])
+        #expect(try await store.manga("mangadex|m")?.cover?.url.absoluteString == "https://a.test/c")
+        #expect(try await store.read { try LibraryStore.categories($0) }.map(\.name) == ["Mine"])
+        #expect(try await store.read { try LibraryStore.memberships($0) } == ["mangadex|m": ["c"]])
+    }
+
+    @Test func ownFilesAreNeverDownloaded() async throws {
+        let manga = try await store.remember(MangaSummary(id: "Mine", title: "Mine"), from: .files)
+        try await store.refresh(manga.id, details: nil, chapters: [ChapterInfo(id: "Mine/1.cbz", mangaID: "Mine", title: "1")])
+        try await store.enqueue(["files|Mine/1.cbz"])
+        #expect(try await store.read { try LibraryStore.downloadQueue($0) }.isEmpty)
+    }
+
     @Test func refreshKeepsProgressAndIgnoresEmptyReplies() async throws {
         let manga = try await addManga([info(2), info(1)])
         try await store.saveProgress(chapterID: "mangadex|1.0A", page: 4, isFinished: false, pageCount: 20, needsSync: false, now: start)

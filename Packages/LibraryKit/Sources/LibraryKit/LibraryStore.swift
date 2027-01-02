@@ -105,6 +105,19 @@ public final class LibraryStore: Sendable {
                 t.column("sources", .text).notNull()
             }
         }
+        migrator.registerMigration("v2") { db in
+            try db.alter(table: "manga") { $0.add(column: "originalCover", .text) }
+            try db.alter(table: "category") { $0.add(column: "rule", .text) }
+            // Not tied to chapters: a chapter the source lists again later gets its marks back.
+            try db.create(table: "pageBookmark") { t in
+                t.primaryKey("id", .text)
+                t.column("mangaID", .text).notNull().indexed().references("manga", onDelete: .cascade)
+                t.column("chapterID", .text).notNull()
+                t.column("page", .integer).notNull()
+                t.column("createdAt", .datetime).notNull()
+                t.uniqueKey(["chapterID", "page"])
+            }
+        }
         return migrator
     }
 
@@ -418,7 +431,7 @@ public final class LibraryStore: Sendable {
         try await database.write { db in
             var position = (try Int.fetchOne(db, sql: "SELECT MAX(position) FROM download") ?? 0) + 1
             for id in chapterIDs {
-                guard let chapter = try Chapter.fetchOne(db, key: id), chapter.externalURL == nil else { continue }
+                guard let chapter = try Chapter.fetchOne(db, key: id), chapter.externalURL == nil, !chapter.isOwnFile else { continue }
                 if var known = try Download.fetchOne(db, key: id) {
                     guard known.state == .failed || known.state == .paused else { continue }
                     known.state = .queued

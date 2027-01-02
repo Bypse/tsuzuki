@@ -29,3 +29,15 @@ import Testing
         #expect(TapZones.off.action(x: 0, y: 0, direction: .webtoon, swapped: false) == .menu)
     }
 }
+
+@Suite struct ComicFileNameTests {
+    @Test(arguments: [
+        ("One Piece v02 ch 12.5 [Group]", 12.5, "2", nil, "One Piece"), ("Chapter 003", 3, nil, nil, "Chapter 003"), ("Title_c014_(2019)", 14, nil, nil, "Title"),
+        ("Berserk Vol. 1", nil, "1", nil, "Berserk"), ("Saga #7", 7, nil, nil, "Saga"), ("012", nil, nil, 12, "012"), ("Naruto - 700", nil, nil, 700, "Naruto"),
+        ("Akira", nil, nil, nil, "Akira"), ("Magic 2 Kaito", nil, nil, nil, "Magic 2 Kaito"), ("20th Century Boys v1", nil, "1", nil, "20th Century Boys"),
+    ] as [(String, Double?, String?, Double?, String)])
+    func names(_ name: String, chapter: Double?, volume: String?, trailing: Double?, series: String) {
+        let parsed = ComicFileName(name)
+        #expect(parsed.chapter == chapter && parsed.volume == volume && parsed.trailingNumber == trailing && parsed.series == series, "\(parsed)")
+    }
+}

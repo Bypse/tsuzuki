@@ -3,6 +3,8 @@ import Foundation
 /// Identifies which kind of service a manga comes from.
 public enum SourceKind: String, Codable, Sendable, CaseIterable {
     case mangaDex, suwayomi, komga, kavita
+    /// Comics kept on this device.
+    case files
 }
 
 /// Stable identifier of a source, such as `mangadex` or `komga:<server id>`.
@@ -10,6 +12,7 @@ public struct SourceID: RawRepresentable, Hashable, Codable, Sendable {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
     public static let mangaDex = SourceID(rawValue: "mangadex")
+    public static let files = SourceID(rawValue: "files")
 }
 
 public enum PublicationStatus: String, Codable, Sendable {

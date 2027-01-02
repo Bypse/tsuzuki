@@ -21,6 +21,7 @@ public struct MigrationRecord: Sendable {
     let sessions: [String]
     let oldID: String
     let needsSync: Bool
+    let bookmarks: [PageBookmark]
 }
 
 public enum Migration {
@@ -94,11 +95,13 @@ extension LibraryStore {
             try target.update(db)
             for category in categories { try MangaCategory(mangaID: newID, categoryID: category).save(db) }
 
+            let bookmarks = try Self.moveBookmarks(db, from: oldID, to: newID)
             let sessions = try String.fetchAll(db, sql: "SELECT id FROM readingSession WHERE mangaID = ?", arguments: [oldID])
             try db.execute(sql: "UPDATE readingSession SET mangaID = ? WHERE mangaID = ?", arguments: [newID, oldID])
             // The old version keeps its read marks, but history should show this manga once.
             return MigrationRecord(old: try Self.removeFromLibrary(db, manga: oldID), history: try Self.clearHistory(db, manga: oldID), target: before,
-                                   targetCategories: targetCategories, chapters: changed, sessions: sessions, oldID: oldID, needsSync: needsSync)
+                                   targetCategories: targetCategories, chapters: changed, sessions: sessions, oldID: oldID, needsSync: needsSync,
+                                   bookmarks: bookmarks)
         }
     }
 
@@ -122,6 +125,7 @@ extension LibraryStore {
             }
             try MangaCategory.filter(Column("mangaID") == newID).deleteAll(db)
             for category in record.targetCategories { try MangaCategory(mangaID: newID, categoryID: category).save(db) }
+            for mark in record.bookmarks where try PageBookmark.exists(db, key: mark.id) { try mark.update(db) }
             for id in record.sessions { try db.execute(sql: "UPDATE readingSession SET mangaID = ? WHERE id = ?", arguments: [record.oldID, id]) }
             if let entry = record.old { try Self.restore(db, entry) }
             try Self.restore(db, record.history)
