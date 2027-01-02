@@ -32,6 +32,7 @@ final class FeatureTests: AppTestCase {
         XCTAssert(slider.waitForNonExistence(timeout: 5))
         sleep(1); snap("page-ribbon")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(1) // The bars slide in, and a tap before that lands on the page.
         app.buttons["Close"].tap()
         XCTAssert(app.buttons["More"].firstMatch.waitForExistence(timeout: 5))
         sleep(1); snap("chosen-cover")
@@ -90,6 +91,7 @@ final class FeatureTests: AppTestCase {
         XCTAssert(app.navigationBars["Smart Category"].waitForExistence(timeout: 5))
         let started = app.switches["Not started"].firstMatch
         XCTAssert(started.waitForExistence(timeout: 5))
+        sleep(2) // The sheet is still moving up.
         (started.switches.firstMatch.exists ? started.switches.firstMatch : started).tap()
         XCTAssert(app.staticTexts["4 manga match now."].waitForExistence(timeout: 5) || app.swipeUpAndFindText("4 manga match now."))
         snap("smart-editor")
