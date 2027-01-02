@@ -72,6 +72,13 @@ final class FeatureTests: AppTestCase {
             sleep(1); snap("jumped-back-\(round)")
             XCTAssertEqual(slider.value as? String, "Page 4 of 8", "Round \(round)")
         }
+        // Touching the track goes there too, and stopping halfway lands on that page.
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        XCTAssert(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(slider.value as? String, "Page 8 of 8")
+        back.tap()
+        sleep(2); snap("jumped-back-from-end")
+        XCTAssertEqual(slider.value as? String, "Page 4 of 8")
         app.buttons["Next Chapter"].firstMatch.tap()
         let chapterBack = button("Back to Chapter", in: app)
         XCTAssert(chapterBack.waitForExistence(timeout: 8))

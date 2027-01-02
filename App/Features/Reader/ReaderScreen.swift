@@ -67,8 +67,6 @@ private struct ReaderContent: View {
     @State private var showsControls = true
     @State private var showsSettings = false
     @State private var showsChapters = false
-    @State private var sliderPage: Double?
-    @State private var isSliding = false
     /// True for a while after a jump, so the way back is there even without the controls.
     @State private var hasJustJumped = false
 
@@ -112,8 +110,6 @@ private struct ReaderContent: View {
             if !Task.isCancelled { withAnimation { hasJustJumped = false } }
         }
         .ignoresSafeArea(.keyboard)
-        // The slider only has a position of its own while it's held. On iPad it can otherwise keep an old one.
-        .onChange(of: [model.currentChapterID, "\(model.currentPage)"]) { (sliderPage, isSliding) = (nil, false) }
         .sheet(item: $model.chosenPage) { PageSheet(model: model, chosen: $0) }
         .statusBarHidden(!controlsVisible)
         .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
@@ -226,8 +222,6 @@ private struct ReaderContent: View {
 
     private var bottomBar: some View {
         let isReversed = model.direction == .rightToLeft
-        let last = Double(max(1, model.pageCount - 1))
-        let page = Int(sliderPage ?? Double(model.currentPage))
         return VStack(spacing: 10) {
             if model.direction == .webtoon {
                 Button("Scroll by Itself", systemImage: "play.fill") {
@@ -240,22 +234,9 @@ private struct ReaderContent: View {
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     chapterButton(forward: false)
-                    HStack(spacing: 12) {
-                        Text("\(page + 1)").frame(minWidth: 24)
-                        Slider(value: Binding(get: { sliderPage ?? Double(model.currentPage) }, set: { if isSliding { sliderPage = $0.rounded() } }), in: 0...last) {
-                            Text("Page")
-                        } onEditingChanged: { editing in
-                            // A last value can arrive after letting go. Keeping it would show the wrong page from then on.
-                            isSliding = editing
-                            if editing { model.isAutoScrolling = false }
-                            guard !editing else { return }
-                            if let value = sliderPage { model.slide(to: Int(value)) }
-                            sliderPage = nil
-                        }
-                        .accessibilityValue("Page \(page + 1) of \(model.pageCount)")
-                        .accessibilityAdjustableAction { model.jump(to: model.currentPage + ($0 == .increment ? 1 : -1)) }
-                        Text("\(model.pageCount)").frame(minWidth: 24)
-                    }
+                    PageSlider(page: model.currentPage, count: model.pageCount, isReversed: isReversed,
+                               onHold: { if model.isAutoScrolling { model.isAutoScrolling = false } },
+                               onMove: { model.slide(to: $0) }, onStep: { model.jump(to: model.currentPage + $0) })
                     .font(.footnote.weight(.semibold)).monospacedDigit()
                     .padding(.horizontal, 14).frame(height: 50).glassEffect(.regular, in: .capsule)
                     // The numbers must read normally even though the track runs the other way.

@@ -86,6 +86,19 @@ import UIKit
         #expect(!CloseGesture.closes(distance: 60, velocity: 100, length: 400) && !CloseGesture.closes(distance: 300, velocity: -400, length: 400))
     }
 
+    @Test func pageSlider() {
+        func move(_ start: CGFloat, _ end: CGFloat, from page: Int, reversed: Bool = false) -> Int {
+            PageSlider.page(from: start, to: end, current: page, count: 11, width: 238, isReversed: reversed)
+        }
+        // The thumb is 38 wide, so each of the ten steps is 20.
+        #expect(PageSlider.position(of: 0, count: 11, width: 238, isReversed: false) == 19 && PageSlider.position(of: 0, count: 11, width: 238, isReversed: true) == 219)
+        #expect(move(119, 119, from: 5) == 5 && move(130, 130, from: 5) == 5 && move(130, 150, from: 5) == 6)
+        #expect(move(219, 219, from: 5) == 10 && move(119, -50, from: 5) == 0 && move(119, 900, from: 5) == 10)
+        #expect(move(119, 139, from: 5, reversed: true) == 4 && move(119, 900, from: 5, reversed: true) == 0)
+        #expect(PageSlider.page(from: 0, to: 50, current: 0, count: 1, width: 100, isReversed: false) == 0)
+        #expect(PageSlider.page(from: 0, to: 50, current: 0, count: 0, width: 0, isReversed: true) == 0)
+    }
+
     @Test func dayTitles() {
         let now = Date(timeIntervalSince1970: 1_700_000_000), calendar = Calendar(identifier: .gregorian)
         func title(_ days: Int, relative: Bool = true) -> String {
