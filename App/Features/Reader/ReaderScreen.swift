@@ -112,6 +112,8 @@ private struct ReaderContent: View {
             if !Task.isCancelled { withAnimation { hasJustJumped = false } }
         }
         .ignoresSafeArea(.keyboard)
+        // The slider only has a position of its own while it's held. On iPad it can otherwise keep an old one.
+        .onChange(of: [model.currentChapterID, "\(model.currentPage)"]) { (sliderPage, isSliding) = (nil, false) }
         .sheet(item: $model.chosenPage) { PageSheet(model: model, chosen: $0) }
         .statusBarHidden(!controlsVisible)
         .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
@@ -245,6 +247,7 @@ private struct ReaderContent: View {
                         } onEditingChanged: { editing in
                             // A last value can arrive after letting go. Keeping it would show the wrong page from then on.
                             isSliding = editing
+                            if editing { model.isAutoScrolling = false }
                             guard !editing else { return }
                             if let value = sliderPage { model.slide(to: Int(value)) }
                             sliderPage = nil
