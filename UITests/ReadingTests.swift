@@ -175,7 +175,7 @@ final class ReadingTests: AppTestCase {
         start.tap()
         XCTAssert(app.sliders["Page"].waitForExistence(timeout: 10))
         // Several chapters in, where a wrong position is far away.
-        for _ in 0..<8 where place(app) < 33 { for _ in 0..<5 { app.swipeUp(velocity: .fast) }; sleep(2) }
+        for _ in 0..<16 where place(app) < 33 { for _ in 0..<5 { app.swipeUp(velocity: .fast) }; sleep(2) }
         XCTAssertGreaterThan(place(app), 32)
         for (x, y) in [(0.5, 0.5), (0.3, 0.25), (0.7, 0.7), (0.9, 0.5), (0.1, 0.4)] {
             let before = place(app), spot = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))

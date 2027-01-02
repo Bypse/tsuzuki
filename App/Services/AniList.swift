@@ -18,7 +18,8 @@ final class AniList {
 
     private struct Account: Codable { let token: String; let name: String }
 
-    private unowned let app: AppModel
+    /// Kept on purpose: there is one of each for as long as the app runs.
+    private let app: AppModel
     private var account: Account?
     var userName: String? { account?.name }
     var isSignedIn: Bool { account != nil }

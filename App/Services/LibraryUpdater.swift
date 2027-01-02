@@ -11,7 +11,8 @@ import UserNotifications
 final class LibraryUpdater {
     static let taskID = "app.tsuzuki.refresh"
 
-    private unowned let app: AppModel
+    /// Kept on purpose: there is one of each for as long as the app runs.
+    private let app: AppModel
     private(set) var progress: (done: Int, total: Int)?
     var isRunning: Bool { progress != nil }
 

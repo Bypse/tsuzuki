@@ -9,7 +9,8 @@ import UIKit
 /// Saves chapters for offline reading, one chapter at a time.
 @MainActor @Observable
 final class Downloader {
-    private unowned let app: AppModel
+    /// Kept on purpose: there is one of each for as long as the app runs.
+    private let app: AppModel
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var current: (id: String, task: Task<Void, any Error>)?
     @ObservationIgnored private let monitor = NWPathMonitor()
