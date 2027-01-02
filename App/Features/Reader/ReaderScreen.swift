@@ -68,6 +68,7 @@ private struct ReaderContent: View {
     @State private var showsSettings = false
     @State private var showsChapters = false
     @State private var sliderPage: Double?
+    @State private var isSliding = false
     /// True for a while after a jump, so the way back is there even without the controls.
     @State private var hasJustJumped = false
 
@@ -239,13 +240,14 @@ private struct ReaderContent: View {
                     chapterButton(forward: false)
                     HStack(spacing: 12) {
                         Text("\(page + 1)").frame(minWidth: 24)
-                        Slider(value: Binding(get: { sliderPage ?? Double(model.currentPage) }, set: { sliderPage = $0.rounded() }), in: 0...last) {
+                        Slider(value: Binding(get: { sliderPage ?? Double(model.currentPage) }, set: { if isSliding { sliderPage = $0.rounded() } }), in: 0...last) {
                             Text("Page")
                         } onEditingChanged: { editing in
-                            if !editing, let value = sliderPage {
-                                model.slide(to: Int(value))
-                                sliderPage = nil
-                            }
+                            // A last value can arrive after letting go. Keeping it would show the wrong page from then on.
+                            isSliding = editing
+                            guard !editing else { return }
+                            if let value = sliderPage { model.slide(to: Int(value)) }
+                            sliderPage = nil
                         }
                         .accessibilityValue("Page \(page + 1) of \(model.pageCount)")
                         .accessibilityAdjustableAction { model.jump(to: model.currentPage + ($0 == .increment ? 1 : -1)) }

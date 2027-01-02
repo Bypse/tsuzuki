@@ -58,15 +58,19 @@ final class FeatureTests: AppTestCase {
         let slider = read("Cartographer", in: app)
         let title = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Cartographer' AND label CONTAINS 'Chapter'")).firstMatch
         let chapter = title.label
-        // Pages run from right to left here, so the first one is at the right end.
-        slider.coordinate(withNormalizedOffset: CGVector(dx: 4.0 / 7, dy: 0.5))
-            .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
         let back = button("Back to Page 4", in: app)
-        XCTAssert(back.waitForExistence(timeout: 5), slider.value as? String ?? "")
-        sleep(1); snap("jump-back")
-        back.tap()
-        XCTAssert(back.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(slider.value as? String, "Page 4 of 8")
+        for round in 1...3 {
+            // Pages run from right to left here, so the first one is at the right end.
+            slider.coordinate(withNormalizedOffset: CGVector(dx: 4.0 / 7, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            XCTAssert(back.waitForExistence(timeout: 5), "Round \(round): \(slider.value as? String ?? "")")
+            XCTAssertEqual(slider.value as? String, "Page 1 of 8")
+            if round == 1 { sleep(1); snap("jump-back") }
+            back.tap()
+            XCTAssert(back.waitForNonExistence(timeout: 5))
+            sleep(1); snap("jumped-back-\(round)")
+            XCTAssertEqual(slider.value as? String, "Page 4 of 8", "Round \(round)")
+        }
         app.buttons["Next Chapter"].firstMatch.tap()
         let chapterBack = button("Back to Chapter", in: app)
         XCTAssert(chapterBack.waitForExistence(timeout: 8))
